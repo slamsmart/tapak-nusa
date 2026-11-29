@@ -14,6 +14,9 @@ const isSelfOrAdmin: Access = ({ req, id }) =>
  */
 const otpFieldRead: FieldAccess = ({ req }) => req.user?.collection === 'admins'
 
+/** Premium bookkeeping is written by trusted server routes or admins only. */
+const adminFieldWrite: FieldAccess = ({ req }) => req.user?.collection === 'admins'
+
 /**
  * Public game accounts. Registration happens through the custom
  * /api/auth/register route (Local API, overrideAccess: true), so REST/GraphQL
@@ -69,6 +72,41 @@ export const Users: CollectionConfig = {
         description:
           'R2 object key of the profile picture (avatars/<userId>), served by /api/profile/avatar.',
       },
+    },
+    {
+      name: 'premiumUntil',
+      type: 'date',
+      access: {
+        create: adminFieldWrite,
+        update: adminFieldWrite,
+      },
+      admin: {
+        description:
+          'End of the paid Premium subscription. A far-future date marks a lifetime plan; empty means a free account.',
+      },
+    },
+    {
+      name: 'premiumPendingPayment',
+      type: 'text',
+      access: {
+        create: () => false,
+        update: () => false,
+        read: otpFieldRead,
+      },
+      admin: {
+        description:
+          'Mayar payment id created by this account. The QRIS status poll uses it to activate Premium once paid.',
+      },
+    },
+    {
+      name: 'premiumPendingPlan',
+      type: 'text',
+      access: {
+        create: () => false,
+        update: () => false,
+        read: otpFieldRead,
+      },
+      admin: { description: 'Plan id waiting for the pending Mayar payment.' },
     },
     {
       name: 'verified',

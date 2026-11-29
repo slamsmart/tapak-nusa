@@ -48,5 +48,6 @@
   "vars": {
     "NEXT_PUBLIC_SITE_URL": "https://tapaknusa.web.id",
     "FIGMA_PUBLIC_URL": "https://tapaknusa.web.id",
+    "NEXT_PUBLIC_CLOUDFLARE_TURNSTILE_SITE_KEY": "0x4AAAAAAF_0hQWTjqLfglM0",
   },
 }

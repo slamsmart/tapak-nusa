@@ -1,10 +1,29 @@
 import React from 'react'
 import type { Metadata, Viewport } from 'next'
+import { DM_Sans, El_Messiri } from 'next/font/google'
 import Script from 'next/script'
 import { BodyCustomCode, renderHeadCustomCode } from '@/lib/make-custom-code'
 import { makeSiteSettings, sanitizeHtmlAttribute } from '@/lib/make-site-settings'
 import PwaInstall from './pwa-install'
 import './styles.css'
+
+// Self-hosted at build time instead of a CSS @import: the old chain fetched
+// styles.css, then a Google Fonts stylesheet, then the font files, and the
+// whole page waited on it. next/font removes the two third-party round trips
+// and preloads the two families the hero copy needs.
+const dmSans = DM_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-dm-sans',
+  display: 'swap',
+})
+
+const elMessiri = El_Messiri({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-el-messiri',
+  display: 'swap',
+})
 
 const defaultTitle = 'Tapak Nusa'
 const title = makeSiteSettings.title ?? defaultTitle
@@ -60,8 +79,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const customScripts = makeSiteSettings.customScripts
 
   return (
-    <html lang={language}>
+    <html lang={language} className={`${dmSans.variable} ${elMessiri.variable}`}>
       <head>
+        {/* Hero photography and map tiles come from third parties; warm the
+            connections while the HTML/CSS is still parsing. */}
+        <link rel="preconnect" href="https://images.unsplash.com" />
+        <link rel="preconnect" href="https://tile.openstreetmap.org" />
         {renderHeadCustomCode(customScripts?.headStart, 'head-start')}
         {renderHeadCustomCode(customScripts?.headEnd, 'head-end')}
       </head>

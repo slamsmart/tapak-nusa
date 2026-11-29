@@ -1,8 +1,8 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import Script from 'next/script'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import QRCode from 'qrcode'
 
 import type {
   SiteAdventure as Adventure,
@@ -11,9 +11,15 @@ import type {
   SiteProvince as Province,
   SiteQuestion as QuizQuestion,
 } from '@/lib/content'
-import { premiumPlans, type PremiumPlan } from '@/lib/premium'
+import { isPremiumActive, isProvinceUnlocked, premiumPlans, type PremiumPlan } from '@/lib/premium'
 import { playQuizSound } from '@/lib/quiz-audio'
-import NusaDashboard, { type DashboardTab } from './nusa-dashboard'
+import type { DashboardTab } from './nusa-dashboard'
+
+// The landing hero never renders the dashboard, so its code (the whole map UI,
+// liquid-gooey and Leaflet's stylesheet) must not ride along in the first
+// payload. Next splits it into its own chunk and fetches it on the first
+// "Masuk/Mulai" tap; it also renders on the client only, which the map needs.
+const NusaDashboard = dynamic(() => import('./nusa-dashboard'), { ssr: false })
 
 declare global {
   interface Window {
@@ -45,6 +51,28 @@ type DemoUser = {
   email: string
   name: string
   avatar?: string | null
+  premiumUntil?: string | null
+}
+
+type SessionUserPayload = {
+  email?: string
+  name?: string
+  avatar?: string | null
+  premiumUntil?: string | null
+}
+
+/**
+ * Server session snapshot used by the UI. Premium is never read from
+ * localStorage: every render that matters takes it from this payload.
+ */
+function toDemoUser(user: SessionUserPayload | null | undefined): DemoUser | null {
+  if (!user?.email || !user.name) return null
+  return {
+    email: user.email,
+    name: user.name,
+    avatar: user.avatar ?? null,
+    premiumUntil: user.premiumUntil ?? null,
+  }
 }
 
 type ClearedProvinces = Record<string, number>
@@ -303,7 +331,6 @@ function AuthModal({
 }) {
   const [mode, setMode] = useState<'signin' | 'signup' | 'otp'>('signin')
   const [otpOrigin, setOtpOrigin] = useState<'signin' | 'signup'>('signup')
-  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', ''])
   const [password, setPassword] = useState('')
@@ -365,7 +392,7 @@ function AuthModal({
     status?: string
     error?: string
     message?: string
-    user?: { name?: string; email?: string; avatar?: string | null }
+    user?: SessionUserPayload
     retryAfterSeconds?: number
   }
 
@@ -379,9 +406,7 @@ function AuthModal({
   }
 
   function sessionUser(result: AuthApiResponse): DemoUser | null {
-    return result.user?.name && result.user?.email
-      ? { email: result.user.email, name: result.user.name, avatar: result.user.avatar ?? null }
-      : null
+    return toDemoUser(result.user)
   }
 
   async function submitSignup(event: React.FormEvent<HTMLFormElement>) {
@@ -389,10 +414,6 @@ function AuthModal({
     setError('')
     setNotice('')
     const normalizedEmail = email.trim().toLowerCase()
-    if (name.trim().length < 2) {
-      setError('Masukkan nama penjelajah minimal 2 karakter.')
-      return
-    }
     if (!validEmail(normalizedEmail)) {
       setError('Gunakan alamat email yang valid, misalnya nama@email.com.')
       return
@@ -409,7 +430,6 @@ function AuthModal({
     setBusy(true)
     try {
       const { ok, result } = await callAuthApi('/api/auth/register', {
-        name: name.trim(),
         email: normalizedEmail,
         password,
         turnstileToken: siteKey ? token : undefined,
@@ -686,7 +706,7 @@ function AuthModal({
             <p className="auth-intro">
               {mode === 'signin'
                 ? 'Masuk dengan email dan kata sandi untuk melanjutkan petualangan budaya.'
-                : 'Daftar dengan email dan kata sandi. Kami kirim kode verifikasi 6 digit saat mendaftar.'}
+                : 'Daftar dengan email dan kata sandi. Kami kirim kode verifikasi 6 digit ke email kamu.'}
             </p>
             <div className="auth-tabs" role="tablist" aria-label="Pilih masuk atau daftar">
               <button
@@ -715,18 +735,6 @@ function AuthModal({
               </button>
             </div>
             <form onSubmit={mode === 'signin' ? submitSignin : submitSignup}>
-              {mode === 'signup' && (
-                <label>
-                  <span>Nama penjelajah</span>
-                  <input
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    placeholder="Nama panggilan"
-                    maxLength={60}
-                    autoComplete="name"
-                  />
-                </label>
-              )}
               <label>
                 <span>Alamat email</span>
                 <input
@@ -1113,7 +1121,9 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
   const [demoUser, setDemoUser] = useState<DemoUser | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
   const [pendingQuiz, setPendingQuiz] = useState(false)
+  const [pendingPremium, setPendingPremium] = useState(false)
   const [restored, setRestored] = useState(false)
+  const isPremium = isPremiumActive(demoUser?.premiumUntil)
   const adventure = adventures[selected?.id ?? provinces[0]?.id ?? '']
   const collectionCards = provinces.map((province, index) => {
     const cards = adventures[province.id].cards
@@ -1189,13 +1199,19 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
         const response = await fetch('/api/users/me', { credentials: 'same-origin' })
         if (!response.ok) return
         const data = (await response.json()) as {
-          user?: { email?: string; name?: string; avatar?: string | null } | null
+          user?: {
+            email?: string
+            name?: string
+            avatar?: string | null
+            premiumUntil?: string | null
+          } | null
         }
         if (cancelled || !data.user?.email || !data.user?.name) return
         setDemoUser({
           email: data.user.email,
           name: data.user.name,
           avatar: data.user.avatar ?? null,
+          premiumUntil: data.user.premiumUntil ?? null,
         })
         if (!savedPlayer) {
           setAlias(data.user.name)
@@ -1223,6 +1239,36 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
 
   const score = useMemo(() => correctAnswers.filter(Boolean).length, [correctAnswers])
 
+  async function refreshPremiumStatus() {
+    try {
+      const response = await fetch('/api/users/me', { credentials: 'same-origin' })
+      if (!response.ok) return
+      const data = (await response.json()) as {
+        user?: {
+          email?: string
+          name?: string
+          avatar?: string | null
+          premiumUntil?: string | null
+        } | null
+      }
+      if (!data.user?.email || !data.user.name) return
+      setDemoUser({
+        email: data.user.email,
+        name: data.user.name,
+        avatar: data.user.avatar ?? null,
+        premiumUntil: data.user.premiumUntil ?? null,
+      })
+    } catch {
+      // The payment is already recorded server-side; refresh on the next load.
+    }
+  }
+
+  function requestPremiumAuth() {
+    setPricingOpen(false)
+    setPendingPremium(true)
+    setAuthOpen(true)
+  }
+
   function enterView(nextView: View) {
     setView(nextView)
     setStarted(true)
@@ -1232,7 +1278,12 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
 
   function openProvince(provinceId: string) {
     const province = provinces.find((item) => item.id === provinceId)
-    if (province) setSelected(province)
+    if (!province) return
+    if (!isProvinceUnlocked(province.id, isPremium)) {
+      setPricingOpen(true)
+      return
+    }
+    setSelected(province)
     setView('map')
     setStarted(true)
     setShowAbout(false)
@@ -1265,6 +1316,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
     setLearn(null)
     setAuthOpen(false)
     setPendingQuiz(false)
+    setPendingPremium(false)
     resetQuiz()
   }
 
@@ -1309,6 +1361,10 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
       setQuiz(true)
       setPendingQuiz(false)
     }
+    if (pendingPremium) {
+      setPendingPremium(false)
+      setPricingOpen(true)
+    }
   }
 
   async function signOutDemoUser() {
@@ -1318,6 +1374,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
     setPublicPage(null)
     setSelected(null)
     setLearn(null)
+    setPendingPremium(false)
     resetQuiz()
     setAuthOpen(false)
     try {
@@ -1403,6 +1460,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
       onClose={() => {
         setAuthOpen(false)
         setPendingQuiz(false)
+        setPendingPremium(false)
       }}
       onSuccess={completeAuth}
       onSignOut={signOutDemoUser}
@@ -1410,7 +1468,12 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
   ) : null
 
   const pricingModal = pricingOpen ? (
-    <PricingModal user={demoUser} onClose={() => setPricingOpen(false)} />
+    <PricingModal
+      user={demoUser}
+      onClose={() => setPricingOpen(false)}
+      onRequireAuth={requestPremiumAuth}
+      onPremiumActivated={() => void refreshPremiumStatus()}
+    />
   ) : null
 
   if (!started && publicPage) {
@@ -1465,8 +1528,12 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
       <main className="home-landing">
         <img
           className="home-background"
-          src="https://images.unsplash.com/photo-1655289112205-d3b56c6b61f8?auto=format&fit=crop&w=2200&q=90"
+          src="https://images.unsplash.com/photo-1655289112205-d3b56c6b61f8?auto=format&fit=crop&w=1400&q=75"
+          srcSet="https://images.unsplash.com/photo-1655289112205-d3b56c6b61f8?auto=format&fit=crop&w=800&q=70 800w, https://images.unsplash.com/photo-1655289112205-d3b56c6b61f8?auto=format&fit=crop&w=1400&q=75 1400w, https://images.unsplash.com/photo-1655289112205-d3b56c6b61f8?auto=format&fit=crop&w=2200&q=80 2200w"
+          sizes="100vw"
           alt="Kompleks pura Bali di tengah lanskap pegunungan"
+          fetchPriority="high"
+          decoding="async"
         />
         <div className="home-light" aria-hidden />
 
@@ -1517,8 +1584,11 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
 
         <div className="home-person">
           <img
-            src="https://images.unsplash.com/photo-1641704093560-2ccd641efd96?auto=format&fit=crop&w=1000&q=90"
+            src="https://images.unsplash.com/photo-1641704093560-2ccd641efd96?auto=format&fit=crop&w=600&q=75"
+            srcSet="https://images.unsplash.com/photo-1641704093560-2ccd641efd96?auto=format&fit=crop&w=400&q=70 400w, https://images.unsplash.com/photo-1641704093560-2ccd641efd96?auto=format&fit=crop&w=600&q=75 600w, https://images.unsplash.com/photo-1641704093560-2ccd641efd96?auto=format&fit=crop&w=1000&q=80 1000w"
+            sizes="(max-width: 900px) 60vw, 42vw"
             alt="Anak perempuan mengenakan busana merah sebagai wajah penjelajah budaya"
+            decoding="async"
           />
           <span>Generasi baru, cerita yang terus hidup.</span>
         </div>
@@ -1531,7 +1601,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
         </svg>
 
         <button className="home-story-card story-house" onClick={() => openProvince('sumbar')}>
-          <img src={houseStory?.image} alt={houseStory?.alt} />
+          <img src={houseStory?.image} alt={houseStory?.alt} loading="lazy" fetchPriority="low" decoding="async" />
           <span>
             <small>{houseStory?.label}</small>
             <b>{houseStory?.title}</b>
@@ -1542,7 +1612,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
           </i>
         </button>
         <button className="home-story-card story-dance" onClick={() => openProvince('bali')}>
-          <img src={danceStory?.image} alt={danceStory?.alt} />
+          <img src={danceStory?.image} alt={danceStory?.alt} loading="lazy" fetchPriority="low" decoding="async" />
           <span>
             <small>{danceStory?.label}</small>
             <b>{danceStory?.title}</b>
@@ -1553,7 +1623,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
           </i>
         </button>
         <button className="home-story-card story-food" onClick={() => openProvince('sumbar')}>
-          <img src={foodStory?.image} alt={foodStory?.alt} />
+          <img src={foodStory?.image} alt={foodStory?.alt} loading="lazy" fetchPriority="low" decoding="async" />
           <span>
             <small>{foodStory?.label}</small>
             <b>{foodStory?.title}</b>
@@ -1709,9 +1779,12 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
         onSelectProvince={setSelected}
         onReturnHome={returnHome}
         onOpenAuth={() => setAuthOpen(true)}
+        onOpenPremium={() => setPricingOpen(true)}
+        isPremium={isPremium}
         onCompleteQuizQuestion={handleDashboardQuizWin}
       />
       {authModal}
+      {pricingModal}
     </>
   )
 }
@@ -1726,24 +1799,35 @@ type QrisSession = {
 
 type QrisPhase = 'idle' | 'creating' | 'ready' | 'paid' | 'error'
 
-function PricingModal({ user, onClose }: { user: DemoUser | null; onClose: () => void }) {
+function PricingModal({
+  user,
+  onClose,
+  onRequireAuth,
+  onPremiumActivated,
+}: {
+  user: DemoUser | null
+  onClose: () => void
+  onRequireAuth: () => void
+  onPremiumActivated: () => void
+}) {
   const [phase, setPhase] = useState<QrisPhase>('idle')
   const [session, setSession] = useState<QrisSession | null>(null)
   const [qrSvg, setQrSvg] = useState('')
   const [error, setError] = useState('')
+  const activatedRef = useRef(false)
 
   async function startSession(plan: PremiumPlan) {
+    if (!user) {
+      onRequireAuth()
+      return
+    }
     setPhase('creating')
     setError('')
     try {
       const res = await fetch('/api/premium/qris', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          planId: plan.id,
-          email: user?.email || 'tamu@tapaknusa.app',
-          name: user?.name || 'Tamu Tapak Nusa',
-        }),
+        body: JSON.stringify({ planId: plan.id }),
       })
       const data = (await res.json().catch(() => null)) as {
         paymentId?: string
@@ -1752,9 +1836,16 @@ function PricingModal({ user, onClose }: { user: DemoUser | null; onClose: () =>
         expiresAt?: string | null
         error?: string
       } | null
+      if (data?.error === 'login_required') {
+        onRequireAuth()
+        return
+      }
       if (!res.ok || !data?.paymentId || !data.qrString) {
         throw new Error(data?.error || 'Gagal membuat QRIS.')
       }
+      // ~40 KB of QR encoder that only the checkout path needs; keep it out of
+      // the landing payload and fetch it when a payment session starts.
+      const { default: QRCode } = await import('qrcode')
       const svg = await QRCode.toString(data.qrString, {
         type: 'svg',
         errorCorrectionLevel: 'M',
@@ -1795,6 +1886,12 @@ function PricingModal({ user, onClose }: { user: DemoUser | null; onClose: () =>
     }
   }, [phase, session])
 
+  useEffect(() => {
+    if (phase !== 'paid' || activatedRef.current) return
+    activatedRef.current = true
+    onPremiumActivated()
+  }, [phase, onPremiumActivated])
+
   const expired = session?.expiresAt != null && new Date(session.expiresAt).getTime() < Date.now()
 
   return (
@@ -1818,7 +1915,8 @@ function PricingModal({ user, onClose }: { user: DemoUser | null; onClose: () =>
             <p className="eyebrow">Berlangganan Tapak Nusa</p>
             <h2>Pilih paket langganan.</h2>
             <p className="auth-intro">
-              Akses penuh materi budaya, kuis bergambar, dan koleksi di seluruh 38 provinsi.
+              Akun gratis membuka Jawa Timur, Bali, dan Sumatera Barat. Berlangganan membuka
+              seluruh 38 provinsi: materi budaya, kuis bergambar, dan koleksi lengkap.
             </p>
             <div className="pricing-grid">
               {premiumPlans.map((plan) => (
@@ -1865,7 +1963,7 @@ function PricingModal({ user, onClose }: { user: DemoUser | null; onClose: () =>
               {phase === 'paid' ? (
                 <div className="qris-paid">
                   <b>Pembayaran diterima.</b>
-                  <p>Terima kasih telah berlangganan Tapak Nusa Premium.</p>
+                  <p>Premium aktif. Seluruh 38 provinsi kini terbuka untuk akunmu.</p>
                 </div>
               ) : (
                 <>

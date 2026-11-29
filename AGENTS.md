@@ -103,6 +103,14 @@ non-utility patterns.
   it). Local and CLI runs read it from `.env`; deployed environments provide it
   as a Worker secret. Never hardcode it, and never expose secrets to client code.
 - `MAYAR_API_KEY` is not used by app code today (premium is an external link).
+- Turnstile gates `/api/auth/register` with a token from the signup widget.
+  `NEXT_PUBLIC_CLOUDFLARE_TURNSTILE_SITE_KEY` is public (baked into the client
+  bundle at build time and set as a Worker var); when it is unset the widget and
+  the server check are both skipped. `CLOUDFLARE_TURNSTILE_SECRET_KEY` stays
+  server-side (`src/lib/turnstile.ts` → `siteverify`) and is a Worker secret in
+  production. The widget (`TAPAKNUSA`, sitekey `0x4AAAAAAF_0hQWTjqLfglM0`) lives
+  in the Cloudflare account and allows `tapaknusa.web.id`, `www.tapaknusa.web.id`,
+  `localhost`.
 - `NEXT_PUBLIC_*` values are bundled into the browser; treat them as public.
 
 ## Verification

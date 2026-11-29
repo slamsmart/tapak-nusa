@@ -219,6 +219,18 @@ export interface User {
    */
   avatar?: string | null;
   /**
+   * End of the paid Premium subscription. A far-future date marks a lifetime plan; empty means a free account.
+   */
+  premiumUntil?: string | null;
+  /**
+   * Mayar payment id created by this account. The QRIS status poll uses it to activate Premium once paid.
+   */
+  premiumPendingPayment?: string | null;
+  /**
+   * Plan id waiting for the pending Mayar payment.
+   */
+  premiumPendingPlan?: string | null;
+  /**
    * True once the registration OTP has been confirmed.
    */
   verified?: boolean | null;
@@ -994,6 +1006,9 @@ export interface CultureEntriesSelect<T extends boolean = true> {
 export interface UsersSelect<T extends boolean = true> {
   name?: T;
   avatar?: T;
+  premiumUntil?: T;
+  premiumPendingPayment?: T;
+  premiumPendingPlan?: T;
   verified?: T;
   otpHash?: T;
   otpExpires?: T;

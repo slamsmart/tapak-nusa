@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 
-import { findUserByEmail } from '@/lib/auth'
+import { findUserByEmail, displayNameFromEmail } from '@/lib/auth'
 import { sendOtpEmail } from '@/lib/email'
 import {
   OTP_RESEND_COOLDOWN_MS,
@@ -49,7 +49,6 @@ const emailResponses: Record<string, { status: number; message: string }> = {
  */
 export async function POST(request: Request) {
   let body: {
-    name?: unknown
     email?: unknown
     password?: unknown
     turnstileToken?: unknown
@@ -63,16 +62,9 @@ export async function POST(request: Request) {
     )
   }
 
-  const name = typeof body.name === 'string' ? body.name.trim() : ''
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
   const password = typeof body.password === 'string' ? body.password : ''
 
-  if (!name || name.length > 60) {
-    return NextResponse.json(
-      { error: 'invalid_name', message: 'Masukkan nama penjelajah (maksimal 60 karakter).' },
-      { status: 400 },
-    )
-  }
   if (!emailPattern.test(email)) {
     return NextResponse.json(
       { error: 'invalid_email', message: 'Gunakan alamat email yang valid.' },
@@ -135,6 +127,7 @@ export async function POST(request: Request) {
 
   const code = generateOtpCode()
   const now = Date.now()
+  const name = displayNameFromEmail(email)
   await payload.create({
     collection: 'users',
     data: {

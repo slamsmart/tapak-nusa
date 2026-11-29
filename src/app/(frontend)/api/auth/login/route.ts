@@ -89,7 +89,15 @@ export async function POST(request: Request) {
   )
 
   return NextResponse.json(
-    { status: 'ok', user: { name: user.name, email: user.email, avatar: user.avatar ?? null } },
+    {
+      status: 'ok',
+      user: {
+        name: user.name,
+        email: user.email,
+        avatar: user.avatar ?? null,
+        premiumUntil: user.premiumUntil ?? null,
+      },
+    },
     { headers },
   )
 }

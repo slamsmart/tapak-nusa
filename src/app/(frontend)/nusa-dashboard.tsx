@@ -11,6 +11,7 @@ import type {
   SiteProvince as Province,
   SiteQuestion as QuizQuestion,
 } from '@/lib/content'
+import { isProvinceUnlocked } from '@/lib/premium'
 import { playQuizSound } from '@/lib/quiz-audio'
 
 export type DashboardTab = 'beranda' | 'koleksi' | 'peringkat' | 'profil'
@@ -20,6 +21,7 @@ type DemoUser = {
   email: string
   name: string
   avatar?: string | null
+  premiumUntil?: string | null
 }
 
 type LevelInfo = {
@@ -45,6 +47,8 @@ type NusaDashboardProps = {
   onSelectProvince: (province: Province | null) => void
   onReturnHome: () => void
   onOpenAuth: () => void
+  onOpenPremium: () => void
+  isPremium: boolean
   onCompleteQuizQuestion: (provinceId: string, correct: boolean) => void
 }
 
@@ -98,6 +102,7 @@ function regionLabelFor(region: 'barat' | 'tengah' | 'timur'): string {
 }
 type PinAppearance = {
   done: boolean
+  locked: boolean
   flip: boolean
   dim: boolean
 }
@@ -106,9 +111,12 @@ function pinAppearance(
   p: Province,
   cleared: Record<string, number>,
   mapRegion: MapRegion,
+  isPremium: boolean,
 ): PinAppearance {
+  const locked = !isProvinceUnlocked(p.id, isPremium)
   return {
-    done: cleared[p.id] !== undefined,
+    done: !locked && cleared[p.id] !== undefined,
+    locked,
     flip: (p.lng ?? 0) > 129,
     dim: mapRegion !== 'all' && mapRegion !== regionForProvince(p.id),
   }
@@ -127,18 +135,25 @@ function buildPinIcon(
   const tone = p.tone || '#0D5C46'
   const classes = [
     'pin',
-    appearance.done ? 'done' : 'open',
+    appearance.locked ? 'locked' : appearance.done ? 'done' : 'open',
     appearance.flip ? 'flip' : '',
     'transition-all duration-300 cursor-pointer',
   ]
     .filter(Boolean)
     .join(' ')
-  const badge = appearance.done
-    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>'
-    : `<span>${order + 1}</span>`
+  const badge = appearance.locked
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>'
+    : appearance.done
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>'
+      : `<span>${order + 1}</span>`
   // The visible province name is hidden until hover, which also removes it from
   // the accessible name — so label the button explicitly.
-  const label = `${p.name}, ${appearance.done ? 'selesai' : 'terbuka'}`
+  const status = appearance.locked
+    ? 'terkunci, khusus Premium'
+    : appearance.done
+      ? 'selesai'
+      : 'terbuka'
+  const label = `${p.name}, ${status}`
   return leaflet.divIcon({
     className: `pin-anchor${appearance.dim ? ' pin-dim' : ''}`,
     html:
@@ -148,6 +163,15 @@ function buildPinIcon(
       '</button>',
     iconSize: [0, 0],
   })
+}
+
+// Cheap fingerprint of everything buildPinIcon() reads. State changes (a quiz
+// win, a region filter, a Premium unlock) touch a handful of pins, so markers
+// whose fingerprint is unchanged skip setIcon() and the DOM swap it causes.
+function pinSignature(p: Province, appearance: PinAppearance, order: number): string {
+  return `${appearance.locked ? 'l' : appearance.done ? 'd' : 'o'}${appearance.flip ? 'f' : ''}${
+    appearance.dim ? 'x' : ''
+  }|${order}|${p.tone ?? ''}`
 }
 
 const PROVINCE_HIGHLIGHTS: Record<
@@ -805,6 +829,7 @@ function AvatarEdit({
             src={`/api/profile/avatar?v=${version}`}
             alt={`Foto profil ${user?.name ?? ''}`}
             className="w-full h-full object-cover rounded-full"
+            decoding="async"
             onError={() => setBroken(true)}
           />
         ) : (
@@ -870,203 +895,6 @@ function NusaBrandPinLogo() {
   )
 }
 
-function SidebarPuraScene() {
-  return (
-    <div className="relative w-full flex-1 min-h-[260px] mt-auto pointer-events-none select-none overflow-hidden flex items-end">
-      <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-white via-white/80 to-transparent z-10" />
-      <svg
-        viewBox="0 0 260 400"
-        className="w-full h-full object-cover object-bottom"
-        preserveAspectRatio="xMidYMax slice"
-        aria-hidden
-      >
-        <defs>
-          <linearGradient id="nusaSkyGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#F9FCFA" stopOpacity="0" />
-            <stop offset="30%" stopColor="#E6F5F0" stopOpacity="0.55" />
-            <stop offset="65%" stopColor="#CEEBE3" stopOpacity="0.85" />
-            <stop offset="100%" stopColor="#A3DDD2" stopOpacity="0.95" />
-          </linearGradient>
-          <linearGradient id="nusaLakeGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#AEE2D7" />
-            <stop offset="100%" stopColor="#68B8A9" />
-          </linearGradient>
-          <linearGradient id="nusaMeruGrad1" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#2F4440" />
-            <stop offset="100%" stopColor="#1C2D2A" />
-          </linearGradient>
-          <linearGradient id="nusaMeruGrad2" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#3C5651" />
-            <stop offset="100%" stopColor="#243834" />
-          </linearGradient>
-        </defs>
-
-        {/* Sky Background */}
-        <rect width="260" height="400" fill="url(#nusaSkyGrad)" />
-
-        {/* Distant majestic misty mountains (High volcanic peak) */}
-        <path
-          d="M-20 220 Q40 85 110 145 T240 165 L280 185 L280 260 L-20 260 Z"
-          fill="#C2E6DE"
-          opacity="0.6"
-        />
-        <path
-          d="M-20 240 Q75 130 160 185 T280 190 L280 270 L-20 270 Z"
-          fill="#A3DCD0"
-          opacity="0.68"
-        />
-        <path
-          d="M-20 255 Q35 185 105 210 Q180 235 280 205 L280 280 L-20 280 Z"
-          fill="#7FCAB8"
-          opacity="0.75"
-        />
-
-        {/* Calm Lake Beratan */}
-        <rect x="0" y="238" width="260" height="162" fill="url(#nusaLakeGrad)" />
-
-        {/* Subtle Water Shimmers */}
-        <g stroke="#EBF8F5" strokeWidth="1.5" strokeLinecap="round" opacity="0.65">
-          <line x1="20" y1="265" x2="85" y2="265" />
-          <line x1="125" y1="272" x2="210" y2="272" opacity="0.5" />
-          <line x1="45" y1="288" x2="135" y2="288" strokeWidth="1.8" />
-          <line x1="155" y1="298" x2="235" y2="298" opacity="0.5" />
-          <line x1="25" y1="312" x2="110" y2="312" strokeWidth="1.4" />
-        </g>
-
-        {/* Water reflection of the temple roofs */}
-        <path d="M60 270 L86 330 L112 270 Z" fill="#2E554D" opacity="0.22" />
-
-        {/* Main Pura Ulun Danu Meru Tower (11 Tiers, vertical Balinese architecture) */}
-        <g id="main-pura-meru">
-          {/* Stone islet base & plinth */}
-          <ellipse cx="86" cy="270" rx="56" ry="12" fill="#416C61" opacity="0.45" />
-          <path d="M34 265 Q86 256 138 265 L132 274 L38 274 Z" fill="#3B6358" />
-          <rect x="52" y="254" width="68" height="11" rx="1.5" fill="#88A39B" />
-          <rect x="58" y="245" width="56" height="10" rx="1" fill="#ABC0BA" />
-          <rect x="64" y="237" width="44" height="9" rx="1" fill="#DCE7E4" />
-
-          {/* Wooden inner pavilion chamber */}
-          <rect x="71" y="212" width="30" height="26" rx="1" fill="#784F32" />
-          <rect x="80" y="220" width="12" height="18" fill="#301E13" />
-          <line x1="73" y1="212" x2="73" y2="237" stroke="#DDA86C" strokeWidth="2.5" />
-          <line x1="99" y1="212" x2="99" y2="237" stroke="#DDA86C" strokeWidth="2.5" />
-
-          {/* 11 Tiers of Meru Thatched Roofs */}
-          {/* Tier 1 */}
-          <path d="M49 214 Q86 200 123 214 L116 205 Q86 208 56 205 Z" fill="url(#nusaMeruGrad1)" />
-          <rect x="75" y="196" width="22" height="9" fill="#784F32" />
-
-          {/* Tier 2 */}
-          <path d="M53 199 Q86 186 119 199 L113 191 Q86 193 59 191 Z" fill="url(#nusaMeruGrad2)" />
-          <rect x="76" y="183" width="20" height="8" fill="#784F32" />
-
-          {/* Tier 3 */}
-          <path d="M57 185 Q86 173 115 185 L110 177 Q86 180 62 177 Z" fill="url(#nusaMeruGrad1)" />
-          <rect x="77" y="170" width="18" height="7" fill="#784F32" />
-
-          {/* Tier 4 */}
-          <path d="M60 172 Q86 161 112 172 L107 165 Q86 167 65 165 Z" fill="url(#nusaMeruGrad2)" />
-          <rect x="78" y="158" width="16" height="7" fill="#784F32" />
-
-          {/* Tier 5 */}
-          <path d="M63 160 Q86 150 109 160 L105 153 Q86 155 67 153 Z" fill="url(#nusaMeruGrad1)" />
-          <rect x="79" y="147" width="14" height="6" fill="#784F32" />
-
-          {/* Tier 6 */}
-          <path d="M66 149 Q86 140 106 149 L102 143 Q86 145 70 143 Z" fill="url(#nusaMeruGrad2)" />
-          <rect x="80" y="137" width="12" height="6" fill="#784F32" />
-
-          {/* Tier 7 */}
-          <path d="M69 139 Q86 131 103 139 L100 133 Q86 135 72 133 Z" fill="url(#nusaMeruGrad1)" />
-          <rect x="81" y="127" width="10" height="6" fill="#784F32" />
-
-          {/* Tier 8 */}
-          <path d="M72 129 Q86 122 100 129 L97 124 Q86 125 75 124 Z" fill="url(#nusaMeruGrad2)" />
-          <rect x="82" y="119" width="8" height="5" fill="#784F32" />
-
-          {/* Tier 9 */}
-          <path
-            d="M74.5 120 Q86 114 97.5 120 L95 115 Q86 116 77 115 Z"
-            fill="url(#nusaMeruGrad1)"
-          />
-          <rect x="83" y="110" width="6" height="5" fill="#784F32" />
-
-          {/* Tier 10 */}
-          <path d="M77 111 Q86 106 95 111 L93 106 Q86 107 79 106 Z" fill="url(#nusaMeruGrad2)" />
-
-          {/* Tier 11 (Top Peak Cap) */}
-          <path d="M79 102 Q86 97 93 102 L86 91 Z" fill="url(#nusaMeruGrad1)" />
-
-          {/* Needle Spire & Golden Finial */}
-          <line
-            x1="86"
-            y1="72"
-            x2="86"
-            y2="92"
-            stroke="#233935"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <circle cx="86" cy="85" r="2.5" fill="#F59E0B" />
-          <line
-            x1="86"
-            y1="62"
-            x2="86"
-            y2="72"
-            stroke="#233935"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-          />
-        </g>
-
-        {/* Companion Small 3-Tier Shrine on the Left */}
-        <g id="companion-shrine">
-          <rect x="18" y="258" width="22" height="12" rx="1" fill="#88A39B" />
-          <path d="M12 258 Q29 250 46 258 L42 251 Q29 253 16 251 Z" fill="#2B3F3B" />
-          <path d="M15 251 Q29 244 43 251 L40 245 Q29 247 18 245 Z" fill="#364E4A" />
-          <path d="M18 245 Q29 238 40 245 L29 233 Z" fill="#2B3F3B" />
-          <line
-            x1="29"
-            y1="225"
-            x2="29"
-            y2="233"
-            stroke="#2B3F3B"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </g>
-
-        {/* Foreground Lush Rolling Hills & Tropical Foliage */}
-        <path d="M-20 400 L-20 295 Q45 280 110 315 Q185 345 280 305 L280 400 Z" fill="#388D76" />
-        <path d="M-20 400 L-20 318 Q55 300 130 338 Q205 360 280 328 L280 400 Z" fill="#226E58" />
-        <path d="M-20 400 L-20 345 Q45 330 100 365 Q170 388 280 355 L280 400 Z" fill="#0D4836" />
-
-        {/* Tropical Leaves Frame at Bottom-Left */}
-        <g opacity="0.88">
-          <ellipse
-            cx="14"
-            cy="335"
-            rx="22"
-            ry="7.5"
-            transform="rotate(-38 14 335)"
-            fill="#54BA97"
-          />
-          <ellipse
-            cx="32"
-            cy="350"
-            rx="25"
-            ry="8.5"
-            transform="rotate(-20 32 350)"
-            fill="#73CFA9"
-          />
-          <ellipse cx="12" cy="368" rx="24" ry="8" transform="rotate(-10 12 368)" fill="#3C9E7D" />
-          <ellipse cx="38" cy="382" rx="26" ry="9" transform="rotate(15 38 382)" fill="#54BA97" />
-        </g>
-      </svg>
-    </div>
-  )
-}
-
 export default function NusaDashboard({
   provinces,
   adventures,
@@ -1083,6 +911,8 @@ export default function NusaDashboard({
   onSelectProvince,
   onReturnHome,
   onOpenAuth,
+  onOpenPremium,
+  isPremium,
   onCompleteQuizQuestion,
 }: NusaDashboardProps) {
   const [activeTab, setActiveTab] = useState<DashboardTab>(initialTab)
@@ -1143,6 +973,11 @@ export default function NusaDashboard({
       provinces.find((p) => p.id === slug) ??
       provinces[0]
     if (!found) return
+    if (!isProvinceUnlocked(found.id, isPremium)) {
+      pushToast(`${found.name} khusus pelanggan Premium.`)
+      onOpenPremium()
+      return
+    }
     onSelectProvince(found)
     setCardIndex(0)
     setQuizIndex(0)
@@ -1159,7 +994,10 @@ export default function NusaDashboard({
   }
 
   function openDailyMissionQuiz() {
-    const candidates = ['aceh', 'sumbar', 'bali', 'jakarta', 'yogya']
+    // Free accounts only ever get a mission from the provinces they can open.
+    const candidates = isPremium
+      ? ['jatim', 'sumbar', 'bali', 'aceh', 'jakarta', 'yogya']
+      : ['jatim', 'sumbar', 'bali']
     const pick = candidates[Math.floor(Math.random() * candidates.length)]
     openProvinceById(pick, true)
   }
@@ -1168,6 +1006,7 @@ export default function NusaDashboard({
   const mapRef = useRef<LeafletMap | null>(null)
   const leafletRef = useRef<typeof LeafletNS | null>(null)
   const markersRef = useRef<Map<string, Marker>>(new Map())
+  const pinSignaturesRef = useRef<Map<string, string>>(new Map())
   const openProvinceRef = useRef(openProvinceById)
   openProvinceRef.current = openProvinceById
   const [mapReady, setMapReady] = useState(false)
@@ -1207,14 +1046,21 @@ export default function NusaDashboard({
           // One buffer row instead of two: fewer offscreen tiles fetched on
           // the initial pan, invisible to the user.
           keepBuffer: 1,
+          // Fetch tiles once the view settles instead of streaming a fresh
+          // batch through every zoom step, and skip the 2x retina variants
+          // (4x the bytes for a decorative basemap).
+          updateWhenZooming: false,
+          updateWhenIdle: true,
+          detectRetina: false,
           className: 'nusa-tiles',
         })
         .addTo(map)
       leaflet.control.zoom({ position: 'topright' }).addTo(map)
 
       const markers = new Map<string, Marker>()
+      const signatures = new Map<string, string>()
       pinProvinces.forEach((p, index) => {
-        const appearance = pinAppearance(p, cleared, mapRegion)
+        const appearance = pinAppearance(p, cleared, mapRegion, isPremium)
         const marker = leaflet.marker([p.lat, p.lng], {
           icon: buildPinIcon(leaflet, p, appearance, index),
           title: `${p.name} (${p.island})`,
@@ -1222,8 +1068,10 @@ export default function NusaDashboard({
         marker.on('click', () => openProvinceRef.current(p.id))
         marker.addTo(map!)
         markers.set(p.id, marker)
+        signatures.set(p.id, pinSignature(p, appearance, index))
       })
       markersRef.current = markers
+      pinSignaturesRef.current = signatures
       leafletRef.current = leaflet
       mapRef.current = map
 
@@ -1257,23 +1105,31 @@ export default function NusaDashboard({
       mapRef.current = null
       leafletRef.current = null
       markersRef.current = new Map()
+      pinSignaturesRef.current = new Map()
       setMapReady(false)
     }
     // Mount once; the appearance sync below handles later prop changes.
   }, [])
 
   // Keep marker appearances (done, flip, dimmed) in sync with UI state
-  // without recreating the map.
+  // without recreating the map. Markers whose fingerprint did not change keep
+  // their DOM node: a region filter or a single quiz win used to rebuild all
+  // 38 pin buttons, which is what made the pins stutter on a slow device.
   useEffect(() => {
     const leaflet = leafletRef.current
     if (!leaflet || !mapReady) return
+    const signatures = new Map<string, string>()
     pinProvinces.forEach((p, index) => {
       const marker = markersRef.current.get(p.id)
       if (!marker) return
-      const appearance = pinAppearance(p, cleared, mapRegion)
+      const appearance = pinAppearance(p, cleared, mapRegion, isPremium)
+      const signature = pinSignature(p, appearance, index)
+      signatures.set(p.id, signature)
+      if (pinSignaturesRef.current.get(p.id) === signature) return
       marker.setIcon(buildPinIcon(leaflet, p, appearance, index))
     })
-  }, [mapReady, pinProvinces, cleared, mapRegion])
+    pinSignaturesRef.current = signatures
+  }, [mapReady, pinProvinces, cleared, mapRegion, isPremium])
 
   async function handleSelectOption(question: QuizQuestion, optionIdx: number) {
     if (checking || verdict) return
@@ -1454,11 +1310,11 @@ export default function NusaDashboard({
 
       {/* LEFT SIDEBAR */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-100 flex flex-col justify-between transform ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-100 flex flex-col transform ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         } lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen transition-transform duration-300 ease-in-out overflow-hidden shrink-0`}
       >
-        <div className="p-5 relative z-10">
+        <div className="p-5 relative z-10 flex flex-1 flex-col">
           {/* Brand Logo */}
           <div className="flex items-center justify-between mb-8 px-1">
             <button
@@ -1472,7 +1328,7 @@ export default function NusaDashboard({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-600"
+              className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:text-slate-600"
               aria-label="Tutup menu"
             >
               <LucideSvg name="x" className="w-5 h-5" />
@@ -1524,7 +1380,7 @@ export default function NusaDashboard({
           <button
             type="button"
             onClick={openDailyMissionQuiz}
-            className="w-full text-left mt-7 p-4 rounded-2xl bg-[#FEF3C7] border border-amber-200/80 cursor-pointer hover:bg-[#FDE68A]/70 hover:-translate-y-0.5 transition-all duration-200 group"
+            className="w-full text-left mt-auto p-4 rounded-2xl bg-[#FEF3C7] border border-amber-200/80 cursor-pointer hover:bg-[#FDE68A]/70 hover:-translate-y-0.5 transition-all duration-200 group"
           >
             <div className="flex items-center gap-2.5 mb-2.5">
               <div className="w-7 h-7 rounded-full bg-amber-400 flex items-center justify-center text-white shadow-xs group-hover:scale-110 transition-transform">
@@ -1553,15 +1409,12 @@ export default function NusaDashboard({
             </div>
           </button>
         </div>
-
-        {/* Bottom Scenic Illustration (Pura Bali) */}
-        <SidebarPuraScene />
       </aside>
 
       {/* MAIN CONTENT AREA */}
       <main className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6 lg:px-8 xl:px-10 max-w-[1560px] mx-auto w-full space-y-6 bg-white">
         {/* TOP HEADER ROW: Left (Avatar & Greeting/Headline, sejajar dengan logo Tapak Nusa) & Right (Status Badges) */}
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pt-1">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pt-1 xl:min-h-[111px]">
           {activeTab === 'beranda' ? (
             <div className="flex items-center gap-4 sm:gap-5">
               {/* Editable profile picture backed by Cloudflare R2 */}
@@ -1601,7 +1454,7 @@ export default function NusaDashboard({
                 <span className="text-xs font-extrabold text-slate-800 block">
                   {streakDays} hari
                 </span>
-                <span className="text-[10px] font-medium text-slate-400 block">Api aktif</span>
+                <span className="text-[10px] font-medium text-slate-500 block">Api aktif</span>
               </div>
             </div>
 
@@ -1612,7 +1465,7 @@ export default function NusaDashboard({
               </div>
               <div className="leading-tight">
                 <span className="text-xs font-extrabold text-slate-800 block">{xp} XP</span>
-                <span className="text-[10px] font-medium text-slate-400 block">
+                <span className="text-[10px] font-medium text-slate-500 block">
                   Peringkat Lv. {level.level}
                 </span>
               </div>
@@ -1753,7 +1606,7 @@ export default function NusaDashboard({
                     </svg>
                     <button
                       type="button"
-                      onClick={() => openProvinceById('aceh')}
+                      onClick={() => openProvinceById(isPremium ? 'aceh' : 'jatim')}
                       className="w-full h-full min-h-[56px] bg-[#E11D48] hover:bg-[#BE123C] text-white font-bold text-sm px-6 py-3.5 rounded-full flex items-center justify-center gap-2.5 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
                     >
                       <span>Lanjut Belajar</span>
@@ -1777,6 +1630,7 @@ export default function NusaDashboard({
                     </h2>
                     <p className="text-xs text-slate-500">
                       Klik provinsi untuk melihat detail budaya dan tantangannya.
+                      {!isPremium && ' Provinsi berikon kunci khusus pelanggan Premium.'}
                     </p>
                   </div>
                 </div>
@@ -1817,7 +1671,13 @@ export default function NusaDashboard({
                   ref={mapHostRef}
                   className="map-canvas absolute inset-0"
                   aria-label="Peta interaktif budaya Indonesia"
+                  aria-busy={!mapReady}
                 />
+                {!mapReady && (
+                  <div className="map-loading" aria-hidden>
+                    Memuat peta…
+                  </div>
+                )}
 
                 {/* Map Legend (Selesai, Terbuka, provinsi aktif) */}
                 <div className="map-legend">
@@ -1829,9 +1689,15 @@ export default function NusaDashboard({
                     <i className="lg open" />
                     Terbuka
                   </span>
+                  {!isPremium && (
+                    <span>
+                      <i className="lg locked" />
+                      Terkunci
+                    </span>
+                  )}
                   <span>
                     <i className="lg all" />
-                    38 provinsi aktif
+                    38 provinsi
                   </span>
                 </div>
 
@@ -1900,7 +1766,10 @@ export default function NusaDashboard({
                             />
                           </div>
                         </div>
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-700 pl-2 shrink-0">
+                        <span className="text-xs sm:text-sm font-extrabold text-slate-700 pl-2 shrink-0 flex items-center gap-1.5">
+                          {!isProvinceUnlocked(item.id, isPremium) && (
+                            <LucideSvg name="lock" className="w-3.5 h-3.5 text-slate-500" />
+                          )}
                           {item.pct}%
                         </span>
                       </button>
@@ -2066,7 +1935,7 @@ export default function NusaDashboard({
               <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-5 sm:px-8 sm:py-5 relative z-10">
                 <div className="flex items-center gap-4 sm:gap-6">
                   {/* Left Scenic Temple Illustration */}
-                  <div className="hidden sm:block w-32 h-20 rounded-2xl overflow-hidden shrink-0 relative bg-[#CBE7E2]">
+                  <div className="hidden sm:block w-32 h-20 rounded-2xl overflow-hidden shrink-0 relative bg-white">
                     <svg viewBox="0 0 160 100" className="w-full h-full object-cover" aria-hidden>
                       <rect width="160" height="100" fill="#D8EFEA" />
                       <path d="M0 64 Q45 44 95 58 T160 52 L160 100 L0 100 Z" fill="#9AD3C8" />
@@ -2160,7 +2029,7 @@ export default function NusaDashboard({
                     ))}
                   </div>
                   <div className="relative flex-1 sm:flex-none">
-                    <span className="text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2">
+                    <span className="text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2">
                       <LucideSvg name="search" className="w-4 h-4" />
                     </span>
                     <input
@@ -2181,27 +2050,36 @@ export default function NusaDashboard({
                   const secondCard = adv?.cards[1]
                   const reg = regionForProvince(prov.id)
                   const isDone = cleared[prov.id] !== undefined
+                  const locked = !isProvinceUnlocked(prov.id, isPremium)
                   return (
                     <button
                       key={prov.id}
                       type="button"
                       onClick={() => openProvinceById(prov.id)}
-                      className="text-left rounded-2xl border border-emerald-50 overflow-hidden bg-white/80 hover:bg-white hover:shadow-md transition cursor-pointer group flex flex-col"
+                      className="text-left rounded-2xl border border-slate-100 overflow-hidden bg-white hover:shadow-md transition cursor-pointer group flex flex-col"
                     >
-                      <div className="h-40 overflow-hidden relative w-full bg-emerald-950/10">
+                      <div className="h-40 overflow-hidden relative w-full bg-white">
                         <img
                           src={firstCard?.image}
                           alt={firstCard?.alt || prov.name}
                           loading="lazy"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          decoding="async"
+                          className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-300${locked ? ' grayscale' : ''}`}
                         />
                         <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-white/90 text-[#0D5C46] text-[10px] font-extrabold">
                           {regionLabelFor(reg)}
                         </span>
-                        {isDone && (
-                          <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
-                            Tuntas
+                        {locked ? (
+                          <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-slate-800/90 text-white text-[10px] font-extrabold flex items-center gap-1">
+                            <LucideSvg name="lock" className="w-3 h-3" />
+                            Premium
                           </span>
+                        ) : (
+                          isDone && (
+                            <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                              Tuntas
+                            </span>
+                          )
                         )}
                       </div>
                       <div className="p-4 flex-1 flex flex-col justify-between w-full">
@@ -2216,7 +2094,7 @@ export default function NusaDashboard({
                             {firstCard?.title}
                             {secondCard ? ` • ${secondCard.title}` : ''}
                           </span>
-                          <span className="shrink-0">Pelajari →</span>
+                          <span className="shrink-0">{locked ? 'Buka Premium' : 'Pelajari →'}</span>
                         </div>
                       </div>
                     </button>
@@ -2251,7 +2129,7 @@ export default function NusaDashboard({
                     key={u.name}
                     className={`flex items-center justify-between p-3.5 rounded-2xl ${
                       u.isUser
-                        ? 'bg-emerald-50 border border-emerald-200'
+                        ? 'bg-rose-50 border border-rose-200'
                         : 'bg-slate-50/70 border border-slate-100/60'
                     }`}
                   >
@@ -2280,7 +2158,7 @@ export default function NusaDashboard({
             <div className="rounded-3xl p-6 bg-white shadow-card border border-slate-100">
               <div className="flex flex-col sm:flex-row items-center justify-between gap-5 pb-6 border-b border-slate-100">
                 <div className="flex flex-col sm:flex-row items-center gap-5">
-                  <div className="ring-4 ring-emerald-100 rounded-full">
+                  <div className="ring-4 ring-rose-100 rounded-full">
                     <AvatarEdit
                       user={demoUser}
                       onOpenAuth={onOpenAuth}
@@ -2308,13 +2186,24 @@ export default function NusaDashboard({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={onOpenAuth}
-                  className="px-4 py-2.5 rounded-full border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-[#E11D48] text-xs font-extrabold transition cursor-pointer shrink-0"
-                >
-                  {demoUser ? 'Kelola Akun' : 'Hubungkan Gmail'}
-                </button>
+                <div className="flex flex-col sm:flex-row gap-2 shrink-0">
+                  {!isPremium && (
+                    <button
+                      type="button"
+                      onClick={onOpenPremium}
+                      className="px-4 py-2.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-extrabold transition cursor-pointer"
+                    >
+                      Upgrade Premium
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenAuth}
+                    className="px-4 py-2.5 rounded-full border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-[#E11D48] text-xs font-extrabold transition cursor-pointer"
+                  >
+                    {demoUser ? 'Kelola Akun' : 'Hubungkan Gmail'}
+                  </button>
+                </div>
               </div>
 
               <h3 className="text-base font-extrabold text-slate-800 mt-6 mb-4">
@@ -2366,6 +2255,7 @@ export default function NusaDashboard({
                     : activeCard?.image || activeHighlight?.thumb || ''
                 }
                 alt={selectedProvince.name}
+                decoding="async"
                 className="w-full h-full object-cover opacity-90 transition-opacity duration-300"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-900/85 via-slate-900/30 to-transparent" />
@@ -2429,7 +2319,7 @@ export default function NusaDashboard({
                         {activeCard.title}
                       </h4>
                       <p className="text-sm text-slate-600 leading-relaxed">{activeCard.text}</p>
-                      <p className="text-[11px] text-slate-400 mt-2">Sumber: {activeCard.source}</p>
+                      <p className="text-[11px] text-slate-500 mt-2">Sumber: {activeCard.source}</p>
                     </div>
                   )}
 
@@ -2445,7 +2335,7 @@ export default function NusaDashboard({
                             : 'bg-slate-50 border-slate-100 hover:bg-slate-100/70'
                         }`}
                       >
-                        <span className="text-[10px] font-bold text-slate-400 uppercase block truncate">
+                        <span className="text-[10px] font-bold text-slate-500 uppercase block truncate">
                           {c.label}
                         </span>
                         <span className="text-xs font-extrabold text-slate-800 mt-0.5 block truncate">
@@ -2496,7 +2386,7 @@ export default function NusaDashboard({
                       Kuis Budaya Bergambar ({quizIndex + 1}/{activeAdventure.questions.length})
                     </span>
                     <span className="flex items-center gap-3">
-                      <span className="text-xs font-bold text-slate-400">+15 XP & +25 Poin</span>
+                      <span className="text-xs font-bold text-slate-500">+15 XP & +25 Poin</span>
                       <span
                         className="relative w-11 h-11 shrink-0"
                         title={`${timeLeft} detik tersisa`}
