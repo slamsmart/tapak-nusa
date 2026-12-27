@@ -65,10 +65,10 @@ export function isProvinceUnlocked(provinceId: string, isPremium: boolean): bool
 }
 
 /** `premiumUntil` is an ISO date; the lifetime sentinel is far in the future. */
-export function isPremiumActive(premiumUntil?: string | null): boolean {
+export function isPremiumActive(premiumUntil?: string | null, now = Date.now()): boolean {
   if (!premiumUntil) return false
   const expiresAt = Date.parse(premiumUntil)
-  return Number.isFinite(expiresAt) && expiresAt > Date.now()
+  return Number.isFinite(expiresAt) && expiresAt > now
 }
 
 const LIFETIME_UNTIL = '9999-12-31T00:00:00.000Z'

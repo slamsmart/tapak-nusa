@@ -13,6 +13,7 @@ import type {
 } from '@/lib/content'
 import { isPremiumActive, isProvinceUnlocked, premiumPlans, type PremiumPlan } from '@/lib/premium'
 import { playQuizSound } from '@/lib/quiz-audio'
+import Modal from './modal'
 import type { DashboardTab } from './nusa-dashboard'
 
 // The landing hero never renders the dashboard, so its code (the whole map UI,
@@ -40,7 +41,7 @@ declare global {
   }
 }
 
-type View = 'map' | 'collection' | 'rank' | 'profile'
+type View = 'map' | 'collection' | 'profile'
 type PublicPage = 'culture' | 'stories' | 'map'
 type ProvinceState = Province & {
   status: 'done' | 'open'
@@ -76,8 +77,41 @@ function toDemoUser(user: SessionUserPayload | null | undefined): DemoUser | nul
 }
 
 type ClearedProvinces = Record<string, number>
-type StreakState = { days: number; lastActive: string }
+type StreakState = { days: number; lastActive: string; best?: number }
 type DailyState = { date: string; answers: number }
+
+type SavedPlayer = {
+  v?: number
+  started?: boolean
+  alias?: string
+  xp?: number
+  cleared?: ClearedProvinces
+  streak?: StreakState
+  daily?: DailyState
+  /** Question ids answered correctly, per province. */
+  solved?: Record<string, number[]>
+  /** XP earned per `dayKey()`. */
+  xpLog?: Record<string, number>
+}
+
+/**
+ * Saves without a version were seeded with sample progress (80 XP, Aceh done,
+ * a 4-day streak). Subtract that seed so only what the player earned remains.
+ */
+function withoutSampleProgress(data: SavedPlayer): SavedPlayer {
+  if (data.v === 2) return data
+  const cleared = { ...data.cleared }
+  if (cleared.aceh === 5) delete cleared.aceh
+  const { days = 0, lastActive = '' } = data.streak ?? {}
+  const realDays = lastActive ? (days >= 4 ? days - 3 : days) : 0
+  return {
+    ...data,
+    xp: Math.max(0, (data.xp ?? 80) - 80),
+    cleared,
+    streak: { days: realDays, lastActive, best: realDays },
+    daily: data.daily?.date ? data.daily : undefined,
+  }
+}
 
 const dailyTarget = 3
 
@@ -122,9 +156,9 @@ function dayKey(date = new Date()) {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
 }
 
-function previousDayKey() {
+function dayKeyBefore(days: number) {
   const date = new Date()
-  date.setDate(date.getDate() - 1)
+  date.setDate(date.getDate() - days)
   return dayKey(date)
 }
 
@@ -146,6 +180,12 @@ const ranking = [
 
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
+    compass: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="m15.5 8.5-2 5-5 2 2-5Z" />
+      </>
+    ),
     map: (
       <>
         <path d="m3 6 5-2 8 3 5-2v14l-5 2-8-3-5 2Z" />
@@ -178,6 +218,19 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
       <>
         <rect x="5" y="10" width="14" height="11" rx="2" />
         <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+      </>
+    ),
+    eye: (
+      <>
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+        <circle cx="12" cy="12" r="3" />
+      </>
+    ),
+    'eye-off': (
+      <>
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+        <circle cx="12" cy="12" r="3" />
+        <path d="m4 4 16 16" />
       </>
     ),
     check: <path d="m5 12 4 4L19 6" />,
@@ -264,7 +317,7 @@ function Logo() {
 function SupportBadge() {
   return (
     <aside className="support-badge" aria-label="Didukung oleh Budaya Go dan Puspresnas">
-      <span>Supported by</span>
+      <span>Didukung oleh</span>
       <img
         src="/images/supported-by-budaya-go-puspresnas.png"
         alt="Budaya Go dan Terkurasi Puspresnas"
@@ -294,11 +347,16 @@ function LandingNav({
   onPremium: () => void
   onAbout: () => void
 }) {
-  const items: Array<{ key: LandingNavItem; icon: string; label: string; onClick: () => void }> = [
-    { key: 'explore', icon: 'map', label: 'Jelajahi', onClick: onExplore },
+  const items: Array<{
+    key: LandingNavItem
+    icon: string
+    label: string
+    onClick: () => void
+  }> = [
+    { key: 'explore', icon: 'compass', label: 'Jelajahi', onClick: onExplore },
     { key: 'culture', icon: 'star', label: 'Budaya', onClick: onCulture },
     { key: 'stories', icon: 'book', label: 'Cerita', onClick: onStories },
-    { key: 'map', icon: 'map', label: 'Peta Budaya', onClick: onMap },
+    { key: 'map', icon: 'map', label: 'Peta', onClick: onMap },
     { key: 'premium', icon: 'trophy', label: 'Premium', onClick: onPremium },
     { key: 'about', icon: 'user', label: 'Tentang', onClick: onAbout },
   ]
@@ -309,9 +367,11 @@ function LandingNav({
         <button
           key={item.key}
           className={active === item.key ? 'home-nav-active' : ''}
+          aria-current={active === item.key ? 'page' : undefined}
           onClick={item.onClick}
         >
-          <Icon name={item.icon} size={16} /> {item.label}
+          <Icon name={item.icon} size={16} />
+          <span>{item.label}</span>
         </button>
       ))}
     </nav>
@@ -334,6 +394,7 @@ function AuthModal({
   const [email, setEmail] = useState('')
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', ''])
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [token, setToken] = useState('')
   const [scriptReady, setScriptReady] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -383,9 +444,6 @@ function AuthModal({
       }
     }
   }, [currentUser, scriptReady, siteKey, mode])
-  function validEmail(value: string) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
-  }
 
   type AuthApiResponse = {
     ok?: boolean
@@ -396,13 +454,26 @@ function AuthModal({
     retryAfterSeconds?: number
   }
 
+  function validEmail(value: string) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+  }
+
   async function callAuthApi(path: string, body: Record<string, unknown>) {
-    const response = await fetch(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    return { ok: response.ok, result: (await response.json()) as AuthApiResponse }
+    let response: Response
+    try {
+      response = await fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    } catch {
+      throw new Error('Koneksi ke server terputus. Periksa internet lalu coba lagi.')
+    }
+    const result = (await response.json().catch(() => null)) as AuthApiResponse | null
+    if (!result) {
+      throw new Error('Server tidak merespons dengan benar. Coba lagi.')
+    }
+    return { ok: response.ok, result }
   }
 
   function sessionUser(result: AuthApiResponse): DemoUser | null {
@@ -612,8 +683,8 @@ function AuthModal({
   }
 
   return (
-    <div className="modal-backdrop auth-backdrop" onMouseDown={onClose}>
-      <div className="demo-auth-modal" onMouseDown={(event) => event.stopPropagation()}>
+    <Modal label="Akun Tapak Nusa" className="auth-backdrop" onClose={onClose}>
+      <div className="demo-auth-modal">
         <button className="close" onClick={onClose} aria-label="Tutup dialog akun">
           ×
         </button>
@@ -680,7 +751,7 @@ function AuthModal({
                 type="submit"
                 disabled={busy || otpDigits.some((digit) => !digit)}
               >
-                {busy ? 'Memeriksa...' : 'Verifikasi & masuk'}
+                {busy ? 'Memeriksa…' : 'Verifikasi & masuk'}
               </button>
             </form>
             <div className="otp-actions">
@@ -708,10 +779,10 @@ function AuthModal({
                 ? 'Masuk dengan email dan kata sandi untuk melanjutkan petualangan budaya.'
                 : 'Daftar dengan email dan kata sandi. Kami kirim kode verifikasi 6 digit ke email kamu.'}
             </p>
-            <div className="auth-tabs" role="tablist" aria-label="Pilih masuk atau daftar">
+            <div className="auth-tabs" role="group" aria-label="Pilih masuk atau daftar">
               <button
-                role="tab"
-                aria-selected={mode === 'signin'}
+                type="button"
+                aria-pressed={mode === 'signin'}
                 className={mode === 'signin' ? 'active' : ''}
                 onClick={() => {
                   setMode('signin')
@@ -722,8 +793,8 @@ function AuthModal({
                 Masuk
               </button>
               <button
-                role="tab"
-                aria-selected={mode === 'signup'}
+                type="button"
+                aria-pressed={mode === 'signup'}
                 className={mode === 'signup' ? 'active' : ''}
                 onClick={() => {
                   setMode('signup')
@@ -748,13 +819,24 @@ function AuthModal({
               </label>
               <label>
                 <span>Kata sandi</span>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder={mode === 'signup' ? 'Minimal 8 karakter' : 'Kata sandi kamu'}
-                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                />
+                <div className="password-field">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder={mode === 'signup' ? 'Minimal 8 karakter' : 'Kata sandi kamu'}
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((value) => !value)}
+                  >
+                    <Icon name={showPassword ? 'eye-off' : 'eye'} size={18} />
+                  </button>
+                </div>
               </label>
               {mode === 'signup' && (
                 <div className="turnstile-shell">
@@ -771,7 +853,7 @@ function AuthModal({
                 </p>
               )}
               <button className="auth-submit-button" type="submit" disabled={busy}>
-                {busy ? 'Memproses...' : mode === 'signin' ? 'Masuk' : 'Daftar'}
+                {busy ? 'Memproses…' : mode === 'signin' ? 'Masuk' : 'Daftar'}
               </button>
             </form>
             <p className="cloudflare-note">
@@ -786,7 +868,7 @@ function AuthModal({
           </>
         )}
       </div>
-    </div>
+    </Modal>
   )
 }
 
@@ -832,11 +914,11 @@ function AboutLanding({
   return (
     <main className="about-landing">
       <header className="about-header">
-        <button className="about-logo" onClick={onBack} aria-label="Kembali ke homepage">
+        <button className="about-logo" onClick={onBack} aria-label="Kembali ke beranda">
           <Logo />
         </button>
         <button className="about-back" onClick={onBack}>
-          <Icon name="back" size={16} /> Kembali ke homepage
+          <Icon name="back" size={16} /> <span>Kembali ke beranda</span>
         </button>
       </header>
       <div className="about-navrow">
@@ -854,11 +936,7 @@ function AboutLanding({
       <section className="about-hero">
         <div className="about-hero-copy">
           <p className="eyebrow">Tentang Tapak Nusa</p>
-          <h1>
-            Belajar budaya,
-            <br />
-            satu jejak setiap hari.
-          </h1>
+          <h1>Belajar budaya, satu jejak setiap hari.</h1>
           <p>
             Tapak Nusa adalah platform pembelajaran interaktif untuk mengenal kekayaan budaya
             Indonesia melalui peta, kartu cerita, dan kuis yang ringan serta menyenangkan.
@@ -971,11 +1049,11 @@ function PublicDiscoveryLanding({
   return (
     <main className={`public-discovery public-discovery--${page}`}>
       <header className="about-header">
-        <button className="about-logo" onClick={onBack} aria-label="Kembali ke homepage">
+        <button className="about-logo" onClick={onBack} aria-label="Kembali ke beranda">
           <Logo />
         </button>
         <button className="about-back" onClick={onBack}>
-          <Icon name="back" size={16} /> Kembali ke homepage
+          <Icon name="back" size={16} /> <span>Kembali ke beranda</span>
         </button>
       </header>
       <div className="about-navrow">
@@ -999,7 +1077,7 @@ function PublicDiscoveryLanding({
             {copy.action} <Icon name="arrow" size={15} />
           </button>
           <small>
-            <Icon name="lock" size={12} /> Sign-in baru diperlukan ketika memulai kuis.
+            <Icon name="check" size={14} /> Bisa langsung dicoba tanpa akun.
           </small>
         </div>
         <aside>
@@ -1101,6 +1179,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
   const [started, setStarted] = useState(false)
   const [alias, setAlias] = useState('Kelana')
   const [homeSearch, setHomeSearch] = useState('')
+  const [collectionQuery, setCollectionQuery] = useState('')
   const [showAbout, setShowAbout] = useState(false)
   const [pricingOpen, setPricingOpen] = useState(false)
   const [publicPage, setPublicPage] = useState<PublicPage | null>(null)
@@ -1114,16 +1193,20 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
   const [checkError, setCheckError] = useState<string | null>(null)
   const [correctAnswers, setCorrectAnswers] = useState<boolean[]>([])
   const [showResult, setShowResult] = useState(false)
-  const [xp, setXp] = useState(80)
-  const [cleared, setCleared] = useState<ClearedProvinces>({ aceh: 5 })
-  const [streak, setStreak] = useState<StreakState>({ days: 4, lastActive: '' })
-  const [daily, setDaily] = useState<DailyState>({ date: '', answers: 1 })
+  const [xp, setXp] = useState(0)
+  const [cleared, setCleared] = useState<ClearedProvinces>({})
+  const [streak, setStreak] = useState<StreakState>({ days: 0, lastActive: '' })
+  const [daily, setDaily] = useState<DailyState>({ date: '', answers: 0 })
+  const [solved, setSolved] = useState<Record<string, number[]>>({})
+  const [xpLog, setXpLog] = useState<Record<string, number>>({})
   const [demoUser, setDemoUser] = useState<DemoUser | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
   const [pendingQuiz, setPendingQuiz] = useState(false)
   const [pendingPremium, setPendingPremium] = useState(false)
   const [restored, setRestored] = useState(false)
-  const isPremium = isPremiumActive(demoUser?.premiumUntil)
+  const [premiumClock, setPremiumClock] = useState(() => Date.now())
+  const isSignedIn = demoUser !== null
+  const isPremium = isPremiumActive(demoUser?.premiumUntil, premiumClock)
   const adventure = adventures[selected?.id ?? provinces[0]?.id ?? '']
   const collectionCards = provinces.map((province, index) => {
     const cards = adventures[province.id].cards
@@ -1156,7 +1239,12 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
   )
   const clearedCount = provincesWithState.filter((province) => province.status === 'done').length
   const level = levelFor(xp)
-  const dailyDone = daily.date === dayKey() || daily.date === '' ? daily.answers : 0
+  const dailyDone = daily.date === dayKey() ? daily.answers : 0
+  // A missed day breaks the streak now, not only at the next correct answer.
+  const streakDays =
+    streak.lastActive === dayKey() || streak.lastActive === dayKeyBefore(1) ? streak.days : 0
+  // Last 30 days, oldest first; the final entry is today.
+  const recentXp = Array.from({ length: 30 }, (_, i) => xpLog[dayKeyBefore(29 - i)] ?? 0)
   const dailyRatio = Math.min(dailyDone / dailyTarget, 1)
 
   useEffect(() => {
@@ -1166,28 +1254,15 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
     const savedPlayer = localStorage.getItem('nusantara-quest-player')
     if (savedPlayer) {
       try {
-        const data = JSON.parse(savedPlayer) as {
-          started?: boolean
-          alias?: string
-          xp?: number
-          cleared?: ClearedProvinces
-          streak?: StreakState
-          daily?: DailyState
-        }
+        const data = withoutSampleProgress(JSON.parse(savedPlayer) as SavedPlayer)
         setStarted(Boolean(data.started))
         setAlias(data.alias || 'Kelana')
-        setXp(typeof data.xp === 'number' ? data.xp : 80)
-
-        const isUntouchedZeroState =
-          (data.xp ?? 80) === 80 &&
-          (!data.cleared || Object.keys(data.cleared).length === 0) &&
-          (!data.streak || data.streak.days === 0)
-
-        if (!isUntouchedZeroState) {
-          if (data.cleared && typeof data.cleared === 'object') setCleared(data.cleared)
-          if (data.streak && typeof data.streak.days === 'number') setStreak(data.streak)
-          if (data.daily && typeof data.daily.answers === 'number') setDaily(data.daily)
-        }
+        if (typeof data.xp === 'number') setXp(data.xp)
+        if (data.cleared && typeof data.cleared === 'object') setCleared(data.cleared)
+        if (typeof data.streak?.days === 'number') setStreak(data.streak)
+        if (typeof data.daily?.answers === 'number') setDaily(data.daily)
+        if (data.solved && typeof data.solved === 'object') setSolved(data.solved)
+        if (data.xpLog && typeof data.xpLog === 'object') setXpLog(data.xpLog)
       } catch {
         localStorage.removeItem('nusantara-quest-player')
       }
@@ -1196,25 +1271,18 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
     let cancelled = false
     async function hydrateSession() {
       try {
-        const response = await fetch('/api/users/me', { credentials: 'same-origin' })
-        if (!response.ok) return
-        const data = (await response.json()) as {
-          user?: {
-            email?: string
-            name?: string
-            avatar?: string | null
-            premiumUntil?: string | null
-          } | null
-        }
-        if (cancelled || !data.user?.email || !data.user?.name) return
-        setDemoUser({
-          email: data.user.email,
-          name: data.user.name,
-          avatar: data.user.avatar ?? null,
-          premiumUntil: data.user.premiumUntil ?? null,
+        const response = await fetch('/api/users/me', {
+          credentials: 'same-origin',
+          cache: 'no-store',
         })
+        if (!response.ok) return
+        const data = (await response.json()) as { user?: SessionUserPayload | null }
+        if (cancelled) return
+        const user = toDemoUser(data.user)
+        if (!user) return
+        setDemoUser(user)
         if (!savedPlayer) {
-          setAlias(data.user.name)
+          setAlias(user.name)
           setStarted(true)
         }
       } catch {
@@ -1233,31 +1301,101 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
     if (!restored) return
     localStorage.setItem(
       'nusantara-quest-player',
-      JSON.stringify({ started, alias, xp, cleared, streak, daily }),
+      JSON.stringify({ v: 2, started, alias, xp, cleared, streak, daily, solved, xpLog }),
     )
-  }, [alias, cleared, daily, restored, started, streak, xp])
+  }, [alias, cleared, daily, restored, solved, started, streak, xp, xpLog])
+
+  // Premium lives on the server. Keep this tab in sync so an admin grant or
+  // expiry does not need a manual reload, without ever trusting local storage.
+  useEffect(() => {
+    if (!isSignedIn) return
+    let cancelled = false
+    let inFlight = false
+
+    async function syncSession() {
+      if (cancelled || inFlight || document.visibilityState === 'hidden') return
+      inFlight = true
+      try {
+        const response = await fetch('/api/users/me', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        })
+        if (cancelled) return
+        if (response.status === 401) {
+          setDemoUser(null)
+          return
+        }
+        if (!response.ok) return
+        const data = (await response.json()) as { user?: SessionUserPayload | null }
+        if (cancelled) return
+        const next = toDemoUser(data.user)
+        if (!next) {
+          setDemoUser(null)
+          return
+        }
+        setDemoUser((previous) => {
+          if (
+            previous &&
+            previous.email === next.email &&
+            previous.name === next.name &&
+            previous.avatar === next.avatar &&
+            previous.premiumUntil === next.premiumUntil
+          ) {
+            return previous
+          }
+          return next
+        })
+      } catch {
+        // Keep the last server-confirmed snapshot; the next interval retries.
+      } finally {
+        inFlight = false
+      }
+    }
+
+    const interval = window.setInterval(() => void syncSession(), 30_000)
+    const syncWhenVisible = () => {
+      if (document.visibilityState === 'visible') void syncSession()
+    }
+    window.addEventListener('focus', syncWhenVisible)
+    document.addEventListener('visibilitychange', syncWhenVisible)
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+      window.removeEventListener('focus', syncWhenVisible)
+      document.removeEventListener('visibilitychange', syncWhenVisible)
+    }
+  }, [isSignedIn])
+
+  // Re-render exactly when the paid period ends, even without a page reload.
+  useEffect(() => {
+    const expiresAt = demoUser?.premiumUntil ? Date.parse(demoUser.premiumUntil) : Number.NaN
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return
+    const timer = window.setTimeout(
+      () => setPremiumClock(Date.now()),
+      Math.min(expiresAt - Date.now() + 1000, 2_147_483_647),
+    )
+    return () => window.clearTimeout(timer)
+  }, [demoUser?.premiumUntil, premiumClock])
+
+  // These views swap in place without a navigation, so nothing resets the scroll
+  // position: opening "Budaya" from mid-page used to land mid-page.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [publicPage, showAbout, started])
 
   const score = useMemo(() => correctAnswers.filter(Boolean).length, [correctAnswers])
 
   async function refreshPremiumStatus() {
     try {
-      const response = await fetch('/api/users/me', { credentials: 'same-origin' })
-      if (!response.ok) return
-      const data = (await response.json()) as {
-        user?: {
-          email?: string
-          name?: string
-          avatar?: string | null
-          premiumUntil?: string | null
-        } | null
-      }
-      if (!data.user?.email || !data.user.name) return
-      setDemoUser({
-        email: data.user.email,
-        name: data.user.name,
-        avatar: data.user.avatar ?? null,
-        premiumUntil: data.user.premiumUntil ?? null,
+      const response = await fetch('/api/users/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
       })
+      if (!response.ok) return
+      const data = (await response.json()) as { user?: SessionUserPayload | null }
+      const user = toDemoUser(data.user)
+      if (!user) return
+      setDemoUser(user)
     } catch {
       // The payment is already recorded server-side; refresh on the next load.
     }
@@ -1274,6 +1412,11 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
     setStarted(true)
     setShowAbout(false)
     setPublicPage(null)
+  }
+
+  function browseCollection(query: string) {
+    setCollectionQuery(query)
+    enterView('collection')
   }
 
   function openProvince(provinceId: string) {
@@ -1305,11 +1448,12 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
     )
     const match = provinceMatch ?? provinces.find((province) => province.id === adventureMatch?.[0])
     if (match) openProvince(match.id)
-    else enterView('map')
+    else browseCollection(homeSearch.trim())
   }
 
   function returnHome() {
     setStarted(false)
+    setCollectionQuery('')
     setShowAbout(false)
     setPublicPage(null)
     setSelected(null)
@@ -1442,7 +1586,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
       setStreak((old) => {
         if (old.lastActive === today) return old
         if (old.lastActive === '' && old.days > 0) return { days: old.days, lastActive: today }
-        const resumed = old.lastActive === previousDayKey()
+        const resumed = old.lastActive === dayKeyBefore(1)
         return { days: resumed ? old.days + 1 : 1, lastActive: today }
       })
       setShowResult(true)
@@ -1601,7 +1745,13 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
         </svg>
 
         <button className="home-story-card story-house" onClick={() => openProvince('sumbar')}>
-          <img src={houseStory?.image} alt={houseStory?.alt} loading="lazy" fetchPriority="low" decoding="async" />
+          <img
+            src={houseStory?.image}
+            alt={houseStory?.alt}
+            loading="lazy"
+            fetchPriority="low"
+            decoding="async"
+          />
           <span>
             <small>{houseStory?.label}</small>
             <b>{houseStory?.title}</b>
@@ -1612,7 +1762,13 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
           </i>
         </button>
         <button className="home-story-card story-dance" onClick={() => openProvince('bali')}>
-          <img src={danceStory?.image} alt={danceStory?.alt} loading="lazy" fetchPriority="low" decoding="async" />
+          <img
+            src={danceStory?.image}
+            alt={danceStory?.alt}
+            loading="lazy"
+            fetchPriority="low"
+            decoding="async"
+          />
           <span>
             <small>{danceStory?.label}</small>
             <b>{danceStory?.title}</b>
@@ -1623,7 +1779,13 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
           </i>
         </button>
         <button className="home-story-card story-food" onClick={() => openProvince('sumbar')}>
-          <img src={foodStory?.image} alt={foodStory?.alt} loading="lazy" fetchPriority="low" decoding="async" />
+          <img
+            src={foodStory?.image}
+            alt={foodStory?.alt}
+            loading="lazy"
+            fetchPriority="low"
+            decoding="async"
+          />
           <span>
             <small>{foodStory?.label}</small>
             <b>{foodStory?.title}</b>
@@ -1649,17 +1811,17 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
           <div className="home-metrics">
             <span>
               <Icon name="map" size={20} />
-              <b>38</b>
+              <b>{content.provinces.length}</b>
               <small>Provinsi</small>
             </span>
             <span>
               <Icon name="user" size={20} />
-              <b>7.000+</b>
-              <small>Budaya & tradisi</small>
+              <b>{content.regionCount}</b>
+              <small>Rumpun budaya</small>
             </span>
             <span>
               <Icon name="book" size={20} />
-              <b>152</b>
+              <b>{Object.values(adventures).reduce((sum, item) => sum + item.cards.length, 0)}</b>
               <small>Cerita budaya</small>
             </span>
           </div>
@@ -1675,7 +1837,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
               id="home-search"
               value={homeSearch}
               onChange={(event) => setHomeSearch(event.target.value)}
-              placeholder="Cari provinsi atau budaya..."
+              placeholder="Cari provinsi atau budaya…"
               aria-label="Cari provinsi atau budaya"
             />
             <button type="submit">
@@ -1686,36 +1848,21 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
             <span>atau jelajahi berdasarkan kategori</span>
           </div>
           <div className="home-categories" id="budaya-home">
-            <button onClick={() => openProvince('aceh')}>
-              <b>
-                <Icon name="dance" size={21} />
-              </b>
-              <span>Tari & seni</span>
-            </button>
-            <button onClick={() => openProvince('sumbar')}>
-              <b>
-                <Icon name="house" size={21} />
-              </b>
-              <span>Rumah adat</span>
-            </button>
-            <button onClick={() => openProvince('bali')}>
-              <b>
-                <Icon name="food" size={21} />
-              </b>
-              <span>Kuliner</span>
-            </button>
-            <button onClick={() => openProvince('jakarta')}>
-              <b>
-                <Icon name="attire" size={21} />
-              </b>
-              <span>Pakaian adat</span>
-            </button>
-            <button onClick={() => openProvince('yogya')}>
-              <b>
-                <Icon name="tradition" size={21} />
-              </b>
-              <span>Tradisi</span>
-            </button>
+            {/* [icon, visible label, collection query matching the CMS card labels] */}
+            {[
+              ['dance', 'Tari & seni', 'Seni'],
+              ['house', 'Rumah adat', 'Arsitektur'],
+              ['food', 'Kuliner', 'Makanan lokal'],
+              ['attire', 'Pakaian adat', 'Pakaian'],
+              ['tradition', 'Tradisi', 'Tradisi'],
+            ].map(([icon, label, query]) => (
+              <button key={label} onClick={() => browseCollection(query)}>
+                <b>
+                  <Icon name={icon} size={21} />
+                </b>
+                <span>{label}</span>
+              </button>
+            ))}
           </div>
         </section>
 
@@ -1736,27 +1883,24 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
   const viewToTab: Record<View, DashboardTab> = {
     map: 'beranda',
     collection: 'koleksi',
-    rank: 'peringkat',
     profile: 'profil',
   }
 
-  function handleDashboardQuizWin(provinceId: string, correct: boolean) {
-    if (!correct) return
-    setXp((old) => old + 15)
-    setCleared((old) => ({
-      ...old,
-      [provinceId]: Math.max(old[provinceId] ?? 0, 5),
-    }))
+  function handleDashboardQuizWin(provinceId: string, questionId: number) {
     const today = dayKey()
-    setDaily((old) => ({
-      date: today,
-      answers: (old.date === today || old.date === '' ? old.answers : 0) + 1,
-    }))
+    const done = new Set(solved[provinceId]).add(questionId)
+    setSolved((old) => ({ ...old, [provinceId]: [...done] }))
+    // A province counts as finished once every one of its questions is solved.
+    if (adventures[provinceId]?.questions.every((question) => done.has(question.id))) {
+      setCleared((old) => ({ ...old, [provinceId]: done.size }))
+    }
+    setXp((old) => old + 15)
+    setXpLog((old) => ({ ...old, [today]: (old[today] ?? 0) + 15 }))
+    setDaily((old) => ({ date: today, answers: (old.date === today ? old.answers : 0) + 1 }))
     setStreak((old) => {
       if (old.lastActive === today) return old
-      if (old.lastActive === '' && old.days > 0) return { days: old.days, lastActive: today }
-      const resumed = old.lastActive === previousDayKey()
-      return { days: resumed ? old.days + 1 : 1, lastActive: today }
+      const days = old.lastActive === dayKeyBefore(1) ? old.days + 1 : 1
+      return { days, lastActive: today, best: Math.max(old.best ?? 0, days) }
     })
   }
 
@@ -1770,11 +1914,15 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
         demoUser={demoUser}
         xp={xp}
         level={level}
-        streakDays={streak.days}
+        streakDays={streakDays}
+        bestStreak={streak.best ?? streak.days}
+        recentXp={recentXp}
+        solved={solved}
         dailyDone={dailyDone}
         dailyTarget={dailyTarget}
         cleared={cleared}
         initialTab={viewToTab[view]}
+        initialSearch={collectionQuery}
         selectedProvince={selected}
         onSelectProvince={setSelected}
         onReturnHome={returnHome}
@@ -1814,6 +1962,7 @@ function PricingModal({
   const [session, setSession] = useState<QrisSession | null>(null)
   const [qrSvg, setQrSvg] = useState('')
   const [error, setError] = useState('')
+  const [now, setNow] = useState(() => Date.now())
   const activatedRef = useRef(false)
 
   async function startSession(plan: PremiumPlan) {
@@ -1861,6 +2010,7 @@ function PricingModal({
         expiresAt: data.expiresAt ?? null,
       })
       setQrSvg(svg)
+      setNow(Date.now())
       setPhase('ready')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Gagal membuat QRIS.')
@@ -1872,6 +2022,8 @@ function PricingModal({
     if (phase !== 'ready' || !session) return
     let cancelled = false
     const timer = setInterval(async () => {
+      // Re-render on every poll so an expired QR offers "Perbarui QR" by itself.
+      setNow(Date.now())
       try {
         const res = await fetch(`/api/premium/qris?paymentId=${session.paymentId}`)
         const data = (await res.json().catch(() => null)) as { status?: string } | null
@@ -1892,17 +2044,11 @@ function PricingModal({
     onPremiumActivated()
   }, [phase, onPremiumActivated])
 
-  const expired = session?.expiresAt != null && new Date(session.expiresAt).getTime() < Date.now()
+  const expired = session?.expiresAt != null && new Date(session.expiresAt).getTime() < now
 
   return (
-    <div className="modal-backdrop auth-backdrop" onMouseDown={onClose}>
-      <div
-        className="demo-auth-modal pricing-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Paket langganan Tapak Nusa"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
+    <Modal label="Paket langganan Tapak Nusa" className="auth-backdrop" onClose={onClose}>
+      <div className="demo-auth-modal pricing-modal">
         <button className="close" onClick={onClose} aria-label="Tutup paket langganan">
           ×
         </button>
@@ -1915,8 +2061,8 @@ function PricingModal({
             <p className="eyebrow">Berlangganan Tapak Nusa</p>
             <h2>Pilih paket langganan.</h2>
             <p className="auth-intro">
-              Akun gratis membuka Jawa Timur, Bali, dan Sumatera Barat. Berlangganan membuka
-              seluruh 38 provinsi: materi budaya, kuis bergambar, dan koleksi lengkap.
+              Akun gratis membuka Jawa Timur, Bali, dan Sumatera Barat. Berlangganan membuka seluruh
+              38 provinsi: materi budaya, kuis bergambar, dan koleksi lengkap.
             </p>
             <div className="pricing-grid">
               {premiumPlans.map((plan) => (
@@ -1941,9 +2087,13 @@ function PricingModal({
                 </article>
               ))}
             </div>
-            {phase === 'creating' && <p className="pricing-footnote">Membuat kode QRIS…</p>}
+            {phase === 'creating' && (
+              <p className="pricing-footnote" role="status">
+                Membuat kode QRIS…
+              </p>
+            )}
             {phase === 'error' && (
-              <p className="pricing-footnote is-error">
+              <p className="pricing-footnote is-error" role="alert">
                 {error}{' '}
                 <button className="qris-retry" onClick={() => setPhase('idle')}>
                   Coba lagi
@@ -1961,7 +2111,7 @@ function PricingModal({
               <p className="eyebrow">Pembayaran {session.plan.name}</p>
               <h2>Scan QRIS ini.</h2>
               {phase === 'paid' ? (
-                <div className="qris-paid">
+                <div className="qris-paid" role="status">
                   <b>Pembayaran diterima.</b>
                   <p>Premium aktif. Seluruh 38 provinsi kini terbuka untuk akunmu.</p>
                 </div>
@@ -1978,7 +2128,7 @@ function PricingModal({
                   <p className="qris-amount">
                     <b>Rp{session.amount.toLocaleString('id-ID')}</b>
                   </p>
-                  <p className="qris-status">
+                  <p className="qris-status" role="status">
                     {expired ? 'QRIS kedaluwarsa.' : 'Menunggu pembayaran…'}
                   </p>
                   {expired && (
@@ -1998,7 +2148,7 @@ function PricingModal({
           )
         )}
       </div>
-    </div>
+    </Modal>
   )
 }
 

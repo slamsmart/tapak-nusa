@@ -13,8 +13,9 @@ import type {
 } from '@/lib/content'
 import { isProvinceUnlocked } from '@/lib/premium'
 import { playQuizSound } from '@/lib/quiz-audio'
+import Modal from './modal'
 
-export type DashboardTab = 'beranda' | 'koleksi' | 'peringkat' | 'profil'
+export type DashboardTab = 'beranda' | 'koleksi' | 'profil'
 type MapRegion = 'all' | 'barat' | 'tengah' | 'timur'
 
 type DemoUser = {
@@ -39,17 +40,23 @@ type NusaDashboardProps = {
   xp: number
   level: LevelInfo
   streakDays: number
+  bestStreak: number
+  /** XP per day for the last 30 days, oldest first. */
+  recentXp: number[]
+  /** Question ids answered correctly, per province. */
+  solved: Record<string, number[]>
   dailyDone: number
   dailyTarget: number
   cleared: Record<string, number>
   initialTab?: DashboardTab
+  initialSearch?: string
   selectedProvince: Province | null
   onSelectProvince: (province: Province | null) => void
   onReturnHome: () => void
   onOpenAuth: () => void
   onOpenPremium: () => void
   isPremium: boolean
-  onCompleteQuizQuestion: (provinceId: string, correct: boolean) => void
+  onCompleteQuizQuestion: (provinceId: string, questionId: number) => void
 }
 
 const WESTERN_IDS = new Set([
@@ -126,6 +133,17 @@ function escapePinText(value: string): string {
   return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 }
 
+/** On phones the quiz verdict and its "next" button mount below the fold. */
+function revealOnMount(element: HTMLElement | null) {
+  element?.scrollIntoView({ block: 'nearest' })
+}
+
+/** Dark ink on light pin colours: white on the CMS gold measured 1.85:1. */
+function pinInk(tone: string): string {
+  const [red, green, blue] = [1, 3, 5].map((at) => parseInt(tone.slice(at, at + 2), 16))
+  return (red * 299 + green * 587 + blue * 114) / 1000 > 140 ? '#1c1917' : '#ffffff'
+}
+
 function buildPinIcon(
   leaflet: typeof LeafletNS,
   p: Province,
@@ -137,7 +155,7 @@ function buildPinIcon(
     'pin',
     appearance.locked ? 'locked' : appearance.done ? 'done' : 'open',
     appearance.flip ? 'flip' : '',
-    'transition-all duration-300 cursor-pointer',
+    'cursor-pointer',
   ]
     .filter(Boolean)
     .join(' ')
@@ -157,7 +175,7 @@ function buildPinIcon(
   return leaflet.divIcon({
     className: `pin-anchor${appearance.dim ? ' pin-dim' : ''}`,
     html:
-      `<button type="button" class="${classes}" style="--pin:${tone}" aria-label="${escapePinText(label)}">` +
+      `<button type="button" class="${classes}" style="--pin:${tone};--pin-ink:${pinInk(tone)}" aria-label="${escapePinText(label)}">` +
       `<span>${badge}</span>` +
       `<b>${escapePinText(p.name)}</b>` +
       '</button>',
@@ -176,166 +194,57 @@ function pinSignature(p: Province, appearance: PinAppearance, order: number): st
 
 const PROVINCE_HIGHLIGHTS: Record<
   string,
-  { tagline: string; house: string; dance: string; food: string; thumb: string; progress: number }
+  { tagline: string; house: string; dance: string; food: string }
 > = {
   aceh: {
     tagline: 'Serambi Mekkah • Tari Saman & Masjid Raya Baiturrahman',
     house: 'Rumoh Aceh',
     dance: 'Tari Saman',
     food: 'Mie Aceh',
-    thumb:
-      'https://images.unsplash.com/photo-1584810359583-96fc3448beaa?auto=format&fit=crop&w=240&q=80',
-    progress: 98,
   },
   sumbar: {
     tagline: 'Ranah Minang • Rumah Gadang & Budaya Matrilineal',
     house: 'Rumah Gadang',
     dance: 'Tari Piring',
     food: 'Rendang',
-    thumb:
-      'https://images.unsplash.com/photo-1604999333679-b86d54738315?auto=format&fit=crop&w=240&q=80',
-    progress: 95,
   },
   bali: {
     tagline: 'Pulau Dewata • Pura Ulun Danu & Filosofi Tri Hita Karana',
     house: 'Gapura Candi Bentar',
     dance: 'Tari Kecak',
     food: 'Ayam Betutu',
-    thumb:
-      'https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=240&q=80',
-    progress: 92,
   },
   jakarta: {
     tagline: 'Tanah Betawi • Ondel-ondel & Monumen Nasional',
     house: 'Rumah Kebaya',
     dance: 'Tari Topeng Betawi',
     food: 'Kerak Telor',
-    thumb:
-      'https://images.unsplash.com/photo-1555899434-94d1368aa7af?auto=format&fit=crop&w=240&q=80',
-    progress: 90,
   },
   yogya: {
     tagline: 'Kota Budaya • Keraton Ngayogyakarta & Seni Batik',
     house: 'Rumah Joglo',
     dance: 'Tari Serimpi',
     food: 'Gudeg',
-    thumb:
-      'https://images.unsplash.com/photo-1588668214407-6ea9a6d8c272?auto=format&fit=crop&w=240&q=80',
-    progress: 88,
   },
   sulsel: {
     tagline: 'Bumi Anging Mammiri • Kapal Pinisi & Tongkonan Toraja',
     house: 'Tongkonan',
     dance: 'Tari Pakarena',
     food: 'Coto Makassar',
-    thumb:
-      'https://images.unsplash.com/photo-1518509562904-e7ef99cdcc86?auto=format&fit=crop&w=240&q=80',
-    progress: 84,
   },
   papua: {
     tagline: 'Mutiara Hitam dari Timur • Rumah Honai & Alat Musik Tifa',
     house: 'Rumah Honai',
     dance: 'Tari Yospan',
     food: 'Papeda',
-    thumb:
-      'https://images.unsplash.com/photo-1516690561799-46d8f74f9abf?auto=format&fit=crop&w=240&q=80',
-    progress: 79,
   },
 }
 
-const CHART_DATA = {
-  '7days': [
-    { day: 'Sen', x: 50, y: 155, label: '+14 XP' },
-    { day: 'Sel', x: 133, y: 138, label: '+18 XP' },
-    { day: 'Rab', x: 216, y: 110, label: '+22 XP' },
-    { day: 'Kam', x: 300, y: 96, label: '+25 XP' },
-    { day: 'Jum', x: 383, y: 64, label: '+32 XP' },
-    { day: 'Sab', x: 466, y: 94, label: '+26 XP' },
-    { day: 'Min', x: 550, y: 100, label: '+24 XP' },
-  ],
-  '30days': [
-    { day: 'Mgg 1', x: 50, y: 148, label: '+65 XP' },
-    { day: 'Mgg 2', x: 175, y: 120, label: '+92 XP' },
-    { day: 'Mgg 3', x: 300, y: 82, label: '+145 XP' },
-    { day: 'Mgg 4', x: 425, y: 96, label: '+118 XP' },
-    { day: 'Kini', x: 550, y: 68, label: '+160 XP' },
-  ],
+/** `span` days per chart point: 7 single days, or 5 blocks of 6 days. */
+const CHART_RANGES = {
+  '7days': { count: 7, span: 1 },
+  '30days': { count: 5, span: 6 },
 } as const
-
-const ACHIEVEMENTS = [
-  {
-    title: 'Langkah Pertama',
-    desc: 'Selesaikan kuis provinsi pertama',
-    unlocked: true,
-    icon: 'award',
-  },
-  {
-    title: 'Penjelajah Sumatera',
-    desc: 'Pelajari budaya di wilayah Sumatera',
-    unlocked: true,
-    icon: 'map-pin',
-  },
-  {
-    title: 'Api Semangat 4 Hari',
-    desc: 'Belajar 4 hari berturut-turut',
-    unlocked: true,
-    icon: 'flame',
-  },
-  {
-    title: 'Jejak Serambi Mekkah',
-    desc: 'Raih skor tinggi di Provinsi Aceh',
-    unlocked: true,
-    icon: 'star',
-  },
-  {
-    title: 'Sahabat Ranah Minang',
-    desc: 'Kenali Rumah Gadang & kuliner Minang',
-    unlocked: true,
-    icon: 'book-open',
-  },
-  {
-    title: 'Pengamat Visual',
-    desc: 'Jawab benar soal kuis bergambar',
-    unlocked: true,
-    icon: 'sparkles',
-  },
-  {
-    title: 'Penjaga Tradisi',
-    desc: 'Baca sumber dan konteks komunitas',
-    unlocked: true,
-    icon: 'trophy',
-  },
-  {
-    title: 'Kolektor Cerita',
-    desc: 'Buka kartu pengantar lintas pulau',
-    unlocked: true,
-    icon: 'book-open',
-  },
-  {
-    title: 'Bintang Mingguan',
-    desc: 'Masuk papan peringkat penjelajah aktif',
-    unlocked: true,
-    icon: 'award',
-  },
-  {
-    title: 'Penjelajah 20 Provinsi',
-    desc: 'Tuntaskan kuis di 20 provinsi berbeda',
-    unlocked: false,
-    icon: 'lock',
-  },
-  {
-    title: 'Api 14 Hari',
-    desc: 'Jaga konsistensi belajar 2 minggu penuh',
-    unlocked: false,
-    icon: 'lock',
-  },
-  {
-    title: 'Duta Nusantara',
-    desc: 'Tuntaskan seluruh 38 provinsi Indonesia',
-    unlocked: false,
-    icon: 'lock',
-  },
-]
 
 function LucideSvg({
   name,
@@ -377,23 +286,6 @@ function LucideSvg({
         >
           <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
           <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-        </svg>
-      )
-    case 'bar-chart-2':
-      return (
-        <svg
-          className={className}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden
-        >
-          <line x1="18" y1="20" x2="18" y2="10" />
-          <line x1="12" y1="20" x2="12" y2="4" />
-          <line x1="6" y1="20" x2="6" y2="14" />
         </svg>
       )
     case 'bar-chart-3':
@@ -774,7 +666,7 @@ function AvatarEdit({
 }: {
   user: DemoUser | null
   onOpenAuth: () => void
-  onToast: (text: string) => void
+  onToast: (text: string, error?: boolean) => void
   onlineDot?: boolean
   className?: string
 }) {
@@ -795,11 +687,11 @@ function AvatarEdit({
   async function upload(file: File) {
     if (!user) return
     if (file.size > AVATAR_MAX_BYTES) {
-      onToast('Ukuran foto maksimal 2MB.')
+      onToast('Ukuran foto maksimal 2MB.', true)
       return
     }
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
-      onToast('Format foto harus JPEG, PNG, atau WebP.')
+      onToast('Format foto harus JPEG, PNG, atau WebP.', true)
       return
     }
     setUploading(true)
@@ -815,7 +707,7 @@ function AvatarEdit({
       setVersion((v) => v + 1)
       onToast('Foto profil berhasil diperbarui.')
     } catch (error) {
-      onToast(error instanceof Error ? error.message : 'Unggah foto gagal. Coba lagi.')
+      onToast(error instanceof Error ? error.message : 'Unggah foto gagal. Coba lagi.', true)
     } finally {
       setUploading(false)
     }
@@ -872,19 +764,8 @@ function AvatarEdit({
 function NusaBrandPinLogo() {
   return (
     <div className="flex items-center gap-3">
-      <div className="relative w-10 h-10 flex items-center justify-center shrink-0">
-        <svg viewBox="0 0 40 44" className="w-10 h-10 drop-shadow-sm" aria-hidden>
-          <path
-            d="M20 2C10.6 2 3 9.6 3 19C3 31.2 20 42 20 42C20 42 37 31.2 37 19C37 9.6 29.4 2 20 2Z"
-            fill="#E11D48"
-          />
-          <circle cx="20" cy="18" r="9.5" fill="#FFFFFF" />
-          <path
-            d="M14 19.5H26V21.5H14V19.5ZM15.5 16.5H24.5V18.5H15.5V16.5ZM17.5 13.5H22.5V15.5H17.5V13.5ZM19.5 11H20.5V13H19.5V11Z"
-            fill="#E11D48"
-          />
-        </svg>
-      </div>
+      {/* Same mark as the landing page, favicon and installed app icon */}
+      <img src="/favicon.svg" alt="" width={44} height={44} className="shrink-0 -mx-1" />
       <div className="leading-tight text-left">
         <span className="font-extrabold text-[#0D5C46] text-lg tracking-tight block">Tapak</span>
         <span className="font-extrabold text-[#0D5C46] text-lg tracking-tight block -mt-1">
@@ -903,10 +784,14 @@ export default function NusaDashboard({
   xp,
   level,
   streakDays,
+  bestStreak,
+  recentXp,
+  solved,
   dailyDone,
   dailyTarget,
   cleared,
   initialTab = 'beranda',
+  initialSearch = '',
   selectedProvince,
   onSelectProvince,
   onReturnHome,
@@ -919,10 +804,10 @@ export default function NusaDashboard({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [mapRegion, setMapRegion] = useState<MapRegion>('all')
   const [timeframe, setTimeframe] = useState<'7days' | '30days'>('7days')
-  const [selectedPointIdx, setSelectedPointIdx] = useState(4)
-  const [koleksiSearch, setKoleksiSearch] = useState('')
+  const [selectedPointIdx, setSelectedPointIdx] = useState(6)
+  const [koleksiSearch, setKoleksiSearch] = useState(initialSearch)
   const [koleksiRegion, setKoleksiRegion] = useState<MapRegion>('all')
-  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([])
+  const [toasts, setToasts] = useState<{ id: number; text: string; error: boolean }[]>([])
 
   // Modal state (Cultural intro + Picture Quiz)
   const [modalStep, setModalStep] = useState<'story' | 'quiz'>('story')
@@ -931,30 +816,84 @@ export default function NusaDashboard({
   const [selectedChoice, setSelectedChoice] = useState<number | null>(null)
   const [verdict, setVerdict] = useState<{ correct: boolean; explanation: string } | null>(null)
   const [checking, setChecking] = useState(false)
-  const [bonusPoints, setBonusPoints] = useState(0)
+  const [checkError, setCheckError] = useState(false)
   const [timeLeft, setTimeLeft] = useState(10)
 
   const displayName = demoUser ? demoUser.name : alias
-  const clearedCount = Object.keys(cleared).length
-  const exploredDisplayCount = Math.max(12, clearedCount)
+  const isCleared = (id: string) => cleared[id] !== undefined
+  const clearedCount = provinces.filter((p) => isCleared(p.id)).length
+  const exploredCount = provinces.filter((p) => isCleared(p.id) || solved[p.id]?.length).length
   const totalTopics = useMemo(
-    () =>
-      Math.max(
-        152,
-        Object.values(adventures).reduce((sum, adv) => sum + adv.cards.length, 0),
-      ),
+    () => Object.values(adventures).reduce((sum, adv) => sum + adv.cards.length, 0),
     [adventures],
   )
-  const points = 675 + bonusPoints + Math.max(0, xp - 80) * 2
-  const unlockedBadgesCount = ACHIEVEMENTS.filter((b) => b.unlocked).length
+  // 25 points for every correct answer, which is worth 15 XP.
+  const points = Math.round(xp / 15) * 25
+  const achievements = [
+    {
+      title: 'Pengamat Visual',
+      desc: 'Jawab benar satu soal kuis bergambar',
+      icon: 'sparkles',
+      unlocked: exploredCount > 0,
+    },
+    {
+      title: 'Langkah Pertama',
+      desc: 'Tuntaskan kuis satu provinsi',
+      icon: 'award',
+      unlocked: clearedCount > 0,
+    },
+    {
+      title: 'Penjelajah Sumatera',
+      desc: 'Tuntaskan satu provinsi di Sumatera',
+      icon: 'map-pin',
+      unlocked: provinces.some((p) => p.island === 'Sumatra' && isCleared(p.id)),
+    },
+    {
+      title: 'Jejak Serambi Mekkah',
+      desc: 'Tuntaskan kuis Aceh',
+      icon: 'star',
+      unlocked: isCleared('aceh'),
+    },
+    {
+      title: 'Sahabat Ranah Minang',
+      desc: 'Tuntaskan kuis Sumatera Barat',
+      icon: 'book-open',
+      unlocked: isCleared('sumbar'),
+    },
+    {
+      title: 'Api Semangat 4 Hari',
+      desc: 'Belajar 4 hari berturut-turut',
+      icon: 'flame',
+      unlocked: bestStreak >= 4,
+    },
+    {
+      title: 'Api 14 Hari',
+      desc: 'Belajar 14 hari berturut-turut',
+      icon: 'flame',
+      unlocked: bestStreak >= 14,
+    },
+    {
+      title: 'Penjelajah 20 Provinsi',
+      desc: 'Tuntaskan kuis di 20 provinsi berbeda',
+      icon: 'trophy',
+      unlocked: clearedCount >= 20,
+    },
+    {
+      title: 'Duta Nusantara',
+      desc: `Tuntaskan seluruh ${provinces.length} provinsi Indonesia`,
+      icon: 'trophy',
+      unlocked: clearedCount === provinces.length,
+    },
+  ]
+  const unlockedBadgesCount = achievements.filter((b) => b.unlocked).length
   const dailyRatio = Math.min(dailyDone / dailyTarget, 1)
 
-  function pushToast(text: string) {
+  function pushToast(text: string, error = false) {
     const id = Date.now() + Math.random()
-    setToasts((prev) => [...prev, { id, text }])
+    setToasts((prev) => [...prev, { id, text, error }])
     setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id))
-    }, 3000)
+    }, 4000)
   }
 
   function handleSelectRegion(reg: MapRegion) {
@@ -964,6 +903,7 @@ export default function NusaDashboard({
   function switchTab(tab: DashboardTab) {
     setActiveTab(tab)
     setMobileMenuOpen(false)
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   function openProvinceById(slug: string, startInQuiz = false) {
@@ -974,7 +914,6 @@ export default function NusaDashboard({
       provinces[0]
     if (!found) return
     if (!isProvinceUnlocked(found.id, isPremium)) {
-      pushToast(`${found.name} khusus pelanggan Premium.`)
       onOpenPremium()
       return
     }
@@ -983,6 +922,7 @@ export default function NusaDashboard({
     setQuizIndex(0)
     setSelectedChoice(null)
     setVerdict(null)
+    setCheckError(false)
     setModalStep(startInQuiz ? 'quiz' : 'story')
   }
 
@@ -1023,6 +963,7 @@ export default function NusaDashboard({
   // live inside the map's coordinate system, so panning and zooming never
   // detaches them from the geography like the old iframe overlay did.
   useEffect(() => {
+    if (!mapHostRef.current) return
     let cancelled = false
     let map: LeafletMap | null = null
     let observer: IntersectionObserver | null = null
@@ -1108,8 +1049,9 @@ export default function NusaDashboard({
       pinSignaturesRef.current = new Map()
       setMapReady(false)
     }
-    // Mount once; the appearance sync below handles later prop changes.
-  }, [])
+    // The map host only exists on the Beranda tab, so the map lives and dies
+    // with it; the appearance sync below handles every other prop change.
+  }, [activeTab === 'beranda'])
 
   // Keep marker appearances (done, flip, dimmed) in sync with UI state
   // without recreating the map. Markers whose fingerprint did not change keep
@@ -1136,12 +1078,14 @@ export default function NusaDashboard({
     setSelectedChoice(optionIdx)
     setChecking(true)
     setVerdict(null)
+    setCheckError(false)
     try {
       const response = await fetch('/api/quiz/check', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ questionId: question.id, choice: optionIdx }),
       })
+      if (!response.ok) throw new Error(`Quiz check failed: ${response.status}`)
       const result = (await response.json()) as {
         correct?: boolean
         explanation?: string
@@ -1157,41 +1101,32 @@ export default function NusaDashboard({
       })
       playQuizSound(isCorrect)
       if (isCorrect && selectedProvince) {
-        setBonusPoints((p) => p + 25)
-        onCompleteQuizQuestion(selectedProvince.id, true)
-        pushToast('Selamat! +15 XP & +25 Poin berhasil ditambahkan ke progresmu.')
+        onCompleteQuizQuestion(selectedProvince.id, question.id)
       }
     } catch {
-      setVerdict({
-        correct: false,
-        explanation: 'Gagal memeriksa jawaban. Periksa koneksi lalu coba lagi.',
-      })
+      // An unreachable server is not a wrong answer: unlock the options again.
+      setSelectedChoice(null)
+      setCheckError(true)
     } finally {
       setChecking(false)
     }
   }
 
-  const topFiveProvinces = useMemo(() => {
-    const order = [
-      { id: 'aceh', fallbackName: 'Aceh', pct: 98 },
-      { id: 'sumbar', fallbackName: 'Sumatera Barat', pct: 95 },
-      { id: 'bali', fallbackName: 'Bali', pct: 92 },
-      { id: 'jakarta', fallbackName: 'DKI Jakarta', pct: 90 },
-      { id: 'yogya', fallbackName: 'Yogyakarta', pct: 88 },
-    ]
-    return order.map((item, idx) => {
-      const prov = provinces.find((p) => p.id === item.id)
-      const adv = adventures[item.id]
-      const highlight = PROVINCE_HIGHLIGHTS[item.id]
+  const topProvinces = provinces
+    .map((prov) => {
+      const { cards = [], questions = [] } = adventures[prov.id] ?? {}
+      const done = questions.filter((question) => solved[prov.id]?.includes(question.id)).length
       return {
-        rank: idx + 1,
-        id: item.id,
-        name: item.id === 'yogya' ? 'Yogyakarta' : (prov?.name ?? item.fallbackName),
-        image: highlight?.thumb || adv?.cards[0]?.image || '',
-        pct: item.pct,
+        id: prov.id,
+        name: prov.name,
+        image: cards[0]?.image || '',
+        alt: cards[0]?.alt || '',
+        pct: done && Math.round((done / questions.length) * 100),
       }
     })
-  }, [adventures, provinces])
+    .filter((item) => item.pct > 0)
+    .sort((a, b) => b.pct - a.pct)
+    .slice(0, 5)
 
   const filteredProvinces = useMemo(() => {
     const q = koleksiSearch.trim().toLowerCase()
@@ -1208,28 +1143,46 @@ export default function NusaDashboard({
     })
   }, [adventures, koleksiRegion, koleksiSearch, provinces])
 
-  const leaderboardRows = useMemo(() => {
-    const base = [
-      { name: 'Raka Pratama', city: 'Bandung', xp: 420, badge: '🥇', isUser: false },
-      { name: 'Nadia Putri', city: 'Surabaya', xp: 315, badge: '🥈', isUser: false },
-      { name: 'Dimas Aditya', city: 'Yogyakarta', xp: 240, badge: '🥉', isUser: false },
-      {
-        name: `${displayName} (Anda)`,
-        city: 'Indonesia',
-        xp,
-        badge: '⭐',
-        isUser: true,
-      },
-      { name: 'Siti Rahma', city: 'Padang', xp: 65, badge: '🌿', isUser: false },
-    ].sort((a, b) => b.xp - a.xp)
-    return base.map((row, idx) => ({
-      ...row,
-      badge: idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : row.isUser ? '⭐' : '🌿',
-    }))
-  }, [displayName, xp])
+  const tabHeadings: Record<Exclude<DashboardTab, 'beranda'>, { title: string; text: string }> = {
+    koleksi: {
+      title: 'Koleksi Budaya Nusantara',
+      text: `Jelajahi ensiklopedia mini rumah adat, pakaian tradisional, musik, dan kuliner khas ${provinces.length} provinsi.`,
+    },
+    profil: {
+      title: 'Profil & Pencapaian',
+      text: 'Lihat progres belajar, lencana, dan pengaturan akunmu.',
+    },
+  }
 
-  const currentPoints = CHART_DATA[timeframe]
-  const activeChartPoint = currentPoints[Math.min(selectedPointIdx, currentPoints.length - 1)]
+  // The chart covers 30 days at most, so it stays hidden until one has XP.
+  const hasChart = recentXp.some((value) => value > 0)
+  const { count, span } = CHART_RANGES[timeframe]
+  const buckets = Array.from({ length: count }, (_, i) => {
+    const end = recentXp.length - (count - 1 - i) * span
+    return recentXp.slice(end - span, end).reduce((sum, value) => sum + value, 0)
+  })
+  const chartPeak = Math.max(...buckets, 1)
+  const chartPoints = buckets.map((value, i) => {
+    const date = new Date()
+    date.setDate(date.getDate() - (count - 1 - i) * span)
+    return {
+      day: date.toLocaleDateString(
+        'id-ID',
+        span === 1 ? { weekday: 'short' } : { day: 'numeric', month: 'short' },
+      ),
+      x: 50 + (500 / (count - 1)) * i,
+      y: 210 - (value / chartPeak) * 140,
+      label: `${value > 0 ? '+' : ''}${value} XP`,
+    }
+  })
+  // Horizontal tangents: the curve never dips below zero between two points.
+  const chartLine = chartPoints.reduce((path, pt, i) => {
+    const prev = chartPoints[i - 1]
+    if (!prev) return `M ${pt.x} ${pt.y}`
+    const mid = (prev.x + pt.x) / 2
+    return `${path} C ${mid} ${prev.y}, ${mid} ${pt.y}, ${pt.x} ${pt.y}`
+  }, '')
+  const activeChartPoint = chartPoints[Math.min(selectedPointIdx, count - 1)]
 
   const activeAdventure = selectedProvince ? adventures[selectedProvince.id] : null
   const activeHighlight = selectedProvince ? PROVINCE_HIGHLIGHTS[selectedProvince.id] : null
@@ -1248,7 +1201,7 @@ export default function NusaDashboard({
           window.clearInterval(timer)
           setVerdict({
             correct: false,
-            explanation: '⏰ Waktu habis! Jawabanmu dianggap salah.',
+            explanation: 'Waktu habis. Jawabanmu dianggap salah.',
           })
           return 0
         }
@@ -1259,22 +1212,28 @@ export default function NusaDashboard({
   }, [modalStep, activeQuestion, verdict, checking])
 
   return (
-    <div className="nusa-dashboard min-h-screen flex flex-col lg:flex-row bg-white selection:bg-rose-100 selection:text-rose-900">
+    <div className="nusa-dashboard tabular-nums min-h-screen flex flex-col lg:flex-row bg-white selection:bg-rose-100 selection:text-rose-900">
       {/* Toast Notification Container */}
-      <div className="fixed top-5 right-5 z-50 flex flex-col gap-2 pointer-events-none">
+      <div
+        className="fixed top-5 right-5 left-5 sm:left-auto z-50 flex flex-col items-end gap-2 pointer-events-none"
+        role="status"
+      >
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className="bg-[#0D5C46] text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2 transition-all duration-300"
+            className={`${toast.error ? 'bg-rose-800' : 'bg-[#0D5C46]'} text-white text-sm font-bold px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2`}
           >
-            <LucideSvg name="check-circle-2" className="w-4 h-4 text-amber-300 shrink-0" />
+            <LucideSvg
+              name={toast.error ? 'x' : 'check-circle-2'}
+              className="w-4 h-4 text-amber-300 shrink-0"
+            />
             <span>{toast.text}</span>
           </div>
         ))}
       </div>
 
       {/* Mobile Header */}
-      <header className="lg:hidden flex items-center justify-between px-4 py-3 bg-white border-b border-slate-100 sticky top-0 z-30">
+      <header className="lg:hidden flex items-center justify-between px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] bg-white border-b border-slate-100 sticky top-0 z-30">
         <button
           type="button"
           onClick={onReturnHome}
@@ -1284,15 +1243,19 @@ export default function NusaDashboard({
           <NusaBrandPinLogo />
         </button>
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 text-xs font-bold border border-amber-200/60">
-            <LucideSvg name="flame" className="w-3.5 h-3.5 text-orange-500" filled /> {streakDays}{' '}
-            hari
-          </span>
+          {streakDays > 0 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 text-xs font-bold border border-amber-200/60">
+              <LucideSvg name="flame" className="w-3.5 h-3.5 text-orange-500" filled /> {streakDays}{' '}
+              hari
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="p-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
-            aria-label="Buka menu navigasi"
+            className="w-11 h-11 grid place-items-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+            aria-label="Menu navigasi"
+            aria-expanded={mobileMenuOpen}
+            aria-controls="dashboard-sidebar"
           >
             <LucideSvg name="menu" className="w-5 h-5" />
           </button>
@@ -1307,12 +1270,15 @@ export default function NusaDashboard({
         />
       )}
 
-
       {/* LEFT SIDEBAR */}
       <aside
+        id="dashboard-sidebar"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setMobileMenuOpen(false)
+        }}
         className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-100 flex flex-col transform ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        } lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen transition-transform duration-300 ease-in-out overflow-hidden shrink-0`}
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full invisible'
+        } lg:visible lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen transition-[translate,visibility] duration-250 ease-[cubic-bezier(0.32,0.72,0,1)] overflow-y-auto shrink-0`}
       >
         <div className="p-5 relative z-10 flex flex-1 flex-col">
           {/* Brand Logo */}
@@ -1328,7 +1294,7 @@ export default function NusaDashboard({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:text-slate-600"
+              className="lg:hidden w-11 h-11 -mr-2 grid place-items-center rounded-lg text-slate-500 hover:text-slate-700"
               aria-label="Tutup menu"
             >
               <LucideSvg name="x" className="w-5 h-5" />
@@ -1349,7 +1315,6 @@ export default function NusaDashboard({
               [
                 ['beranda', 'home', 'Beranda'],
                 ['koleksi', 'book-open', 'Koleksi'],
-                ['peringkat', 'bar-chart-2', 'Peringkat'],
                 ['profil', 'user', 'Profil'],
               ] as [DashboardTab, string, string][]
             ).map(([id, icon, label]) => {
@@ -1359,15 +1324,16 @@ export default function NusaDashboard({
                   <button
                     type="button"
                     onClick={() => switchTab(id)}
+                    aria-current={isActive ? 'page' : undefined}
                     className={
                       isActive
-                        ? 'w-full flex items-center gap-3.5 px-4 py-3 rounded-2xl text-sm font-bold transition-all duration-300 bg-rose-50 text-[#E11D48] hover:scale-[1.06]'
-                        : 'w-full flex items-center gap-3.5 px-4 py-3 rounded-2xl text-sm font-semibold text-slate-600 hover:bg-rose-50/50 hover:text-[#E11D48] hover:scale-[1.06] transition-all duration-300'
+                        ? 'w-full flex items-center gap-3.5 px-4 py-3 rounded-2xl text-sm font-bold transition-colors duration-150 bg-rose-50 text-[#BE123C]'
+                        : 'w-full flex items-center gap-3.5 px-4 py-3 rounded-2xl text-sm font-bold text-slate-600 hover:bg-rose-50/50 hover:text-[#BE123C] transition-colors duration-150'
                     }
                   >
                     <LucideSvg
                       name={icon}
-                      className={`w-5 h-5 ${isActive ? 'text-[#E11D48]' : ''}`}
+                      className={`w-5 h-5 ${isActive ? 'text-[#BE123C]' : ''}`}
                     />
                     <span>{label}</span>
                   </button>
@@ -1380,10 +1346,10 @@ export default function NusaDashboard({
           <button
             type="button"
             onClick={openDailyMissionQuiz}
-            className="w-full text-left mt-auto p-4 rounded-2xl bg-[#FEF3C7] border border-amber-200/80 cursor-pointer hover:bg-[#FDE68A]/70 hover:-translate-y-0.5 transition-all duration-200 group"
+            className="w-full text-left mt-auto p-4 rounded-2xl bg-[#FEF3C7] border border-amber-200/80 cursor-pointer hover:bg-[#FDE68A]/70 transition-colors duration-150"
           >
             <div className="flex items-center gap-2.5 mb-2.5">
-              <div className="w-7 h-7 rounded-full bg-amber-400 flex items-center justify-center text-white shadow-xs group-hover:scale-110 transition-transform">
+              <div className="w-7 h-7 rounded-full bg-amber-400 flex items-center justify-center text-white shadow-xs">
                 <LucideSvg name="star" className="w-4 h-4" filled />
               </div>
               <span className="text-xs font-bold text-amber-800">Misi hari ini</span>
@@ -1394,16 +1360,16 @@ export default function NusaDashboard({
 
             <div className="w-full h-2 bg-white/80 rounded-full overflow-hidden mb-2 p-0.5">
               <div
-                className="h-full bg-amber-500 rounded-full transition-all duration-500"
-                style={{ width: `${Math.max(dailyRatio * 100, dailyDone > 0 ? 33.33 : 6)}%` }}
+                className="h-full bg-amber-500 rounded-full"
+                style={{ width: `${dailyRatio * 100}%` }}
               />
             </div>
 
             <div className="flex items-center justify-between text-[11px] font-bold">
-              <span className="text-slate-500">
+              <span className="text-slate-600">
                 {Math.min(dailyDone, dailyTarget)} dari {dailyTarget} selesai
               </span>
-              <span className="text-orange-600 bg-white/70 px-2 py-0.5 rounded-full">
+              <span className="text-orange-800 bg-white/70 px-2 py-0.5 rounded-full">
                 {dailyRatio >= 1 ? 'Selesai' : '+15 XP'}
               </span>
             </div>
@@ -1418,46 +1384,50 @@ export default function NusaDashboard({
           {activeTab === 'beranda' ? (
             <div className="flex items-center gap-4 sm:gap-5">
               {/* Editable profile picture backed by Cloudflare R2 */}
-              <AvatarEdit
-                user={demoUser}
-                onOpenAuth={onOpenAuth}
-                onToast={pushToast}
-                onlineDot
-              />
+              <AvatarEdit user={demoUser} onOpenAuth={onOpenAuth} onToast={pushToast} onlineDot />
 
               {/* Greeting & Headline */}
               <div>
                 <p className="text-xs sm:text-sm font-semibold text-slate-500 mb-0.5">
-                  Selamat datang kembali{demoUser ? `, ${demoUser.name}` : ''}!
+                  Selamat datang{xp > 0 ? ' kembali' : ''}
+                  {demoUser ? `, ${demoUser.name}` : ''}!
                 </p>
                 <h1 className="text-xl sm:text-2xl lg:text-[28px] font-extrabold text-slate-900 tracking-tight leading-tight">
                   {provinces.length} provinsi, {provinces.length} pintu perjalanan.
                 </h1>
-                <p className="text-justify text-xs sm:text-sm text-slate-500 mt-1 max-w-xl leading-relaxed hidden sm:block">
+                <p className="text-pretty text-sm text-slate-600 mt-1 max-w-xl leading-relaxed hidden sm:block">
                   Pilih provinsi mana pun, pelajari tiap pengantar budayanya, lalu uji pemahaman
                   melalui kuis bergambar.
                 </p>
               </div>
             </div>
           ) : (
-            <div />
+            <div>
+              <h1 className="text-xl sm:text-2xl lg:text-[28px] font-extrabold text-slate-900 tracking-tight leading-tight text-balance">
+                {tabHeadings[activeTab].title}
+              </h1>
+              <p className="text-pretty text-sm text-slate-600 mt-1 max-w-xl leading-relaxed">
+                {tabHeadings[activeTab].text}
+              </p>
+            </div>
           )}
 
           {/* Status Badges on Right */}
-          <div className="flex flex-wrap items-center justify-end gap-2.5 sm:gap-3 shrink-0 self-start xl:self-center">
-            {/* Streak Badge */}
-            <div className="flex items-center gap-2.5 bg-white px-3.5 py-2 rounded-2xl shadow-card border border-amber-100">
-              <div className="w-7 h-7 rounded-full bg-amber-50 flex items-center justify-center">
-                <LucideSvg name="flame" className="w-4 h-4 text-orange-500" filled />
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 shrink-0 self-start xl:self-center">
+            {/* Streak Badge (the mobile header already shows it) */}
+            {streakDays > 0 && (
+              <div className="hidden lg:flex items-center gap-2.5 bg-white px-3.5 py-2 rounded-2xl shadow-card border border-amber-100">
+                <div className="w-7 h-7 rounded-full bg-amber-50 flex items-center justify-center">
+                  <LucideSvg name="flame" className="w-4 h-4 text-orange-500" filled />
+                </div>
+                <div className="leading-tight">
+                  <span className="text-xs font-extrabold text-slate-800 block">
+                    {streakDays} hari
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-600 block">Api aktif</span>
+                </div>
               </div>
-              <div className="leading-tight">
-                <span className="text-xs font-extrabold text-slate-800 block">
-                  {streakDays} hari
-                </span>
-                <span className="text-[10px] font-medium text-slate-500 block">Api aktif</span>
-              </div>
-            </div>
-
+            )}
             {/* XP & Level Badge */}
             <div className="flex items-center gap-2.5 bg-white px-3.5 py-2 rounded-2xl shadow-card border border-slate-100">
               <div className="w-7 h-7 rounded-full bg-amber-100 flex items-center justify-center">
@@ -1465,44 +1435,27 @@ export default function NusaDashboard({
               </div>
               <div className="leading-tight">
                 <span className="text-xs font-extrabold text-slate-800 block">{xp} XP</span>
-                <span className="text-[10px] font-medium text-slate-500 block">
+                <span className="text-[11px] font-medium text-slate-600 block">
                   Peringkat Lv. {level.level}
                 </span>
               </div>
             </div>
 
-            {/* Google Login / Switch Button */}
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="hidden sm:flex items-center gap-2 bg-white hover:bg-slate-50 px-3.5 py-2 rounded-2xl shadow-card border border-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden>
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-                />
-              </svg>
-              <span>{demoUser ? demoUser.email.split('@')[0] : 'Masuk (Ganti)'}</span>
-            </button>
+            {!demoUser && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="inline-flex items-center justify-center min-h-11 bg-[#E11D48] hover:bg-[#BE123C] px-5 rounded-2xl text-sm font-extrabold text-white transition-colors cursor-pointer"
+              >
+                Masuk
+              </button>
+            )}
 
             {/* User Initial Avatar */}
             <button
               type="button"
               onClick={() => switchTab('profil')}
-              className="w-10 h-10 rounded-full bg-[#E11D48] text-white font-extrabold text-sm flex items-center justify-center hover:scale-105 transition cursor-pointer"
+              className="w-11 h-11 rounded-full bg-[#0D5C46] text-white font-extrabold text-sm flex items-center justify-center hover:bg-[#0a4a38] transition-colors cursor-pointer"
               aria-label="Buka profil"
             >
               {displayName.slice(0, 1).toUpperCase()}
@@ -1526,7 +1479,7 @@ export default function NusaDashboard({
               >
                 {/* Stat 1: Provinsi */}
                 <Liquid.Item observe>
-                  <div className="glass rounded-2xl px-4 py-3.5 bg-white border border-slate-100 flex items-center gap-3.5 transition-transform duration-300 hover:scale-[1.06]">
+                  <div className="glass rounded-2xl px-4 py-3.5 bg-white border border-slate-100 flex items-center gap-3.5">
                     <div className="w-10 h-10 rounded-full bg-[#FFD2CB] text-[#E11D48] flex items-center justify-center shrink-0">
                       <LucideSvg name="map-pin" className="w-5 h-5" />
                     </div>
@@ -1534,14 +1487,16 @@ export default function NusaDashboard({
                       <div className="text-xl sm:text-2xl font-extrabold text-slate-800">
                         {provinces.length}
                       </div>
-                      <div className="text-[11px] font-semibold text-slate-500 mt-0.5">Provinsi</div>
+                      <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                        Provinsi
+                      </div>
                     </div>
                   </div>
                 </Liquid.Item>
 
                 {/* Stat 2: Topik Budaya */}
                 <Liquid.Item observe>
-                  <div className="glass rounded-2xl px-4 py-3.5 bg-white border border-slate-100 flex items-center gap-3.5 transition-transform duration-300 hover:scale-[1.06]">
+                  <div className="glass rounded-2xl px-4 py-3.5 bg-white border border-slate-100 flex items-center gap-3.5">
                     <div className="w-10 h-10 rounded-full bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
                       <LucideSvg name="book-open" className="w-5 h-5" />
                     </div>
@@ -1558,8 +1513,8 @@ export default function NusaDashboard({
 
                 {/* Stat 3: Pencapaian */}
                 <Liquid.Item observe>
-                  <div className="glass rounded-2xl px-4 py-3.5 bg-white border border-slate-100 flex items-center gap-3.5 transition-transform duration-300 hover:scale-[1.06]">
-                    <div className="w-10 h-10 rounded-full bg-[#DDD2F8] text-amber-600 flex items-center justify-center shrink-0">
+                  <div className="glass rounded-2xl px-4 py-3.5 bg-white border border-slate-100 flex items-center gap-3.5">
+                    <div className="w-10 h-10 rounded-full bg-[#DDD2F8] text-violet-800 flex items-center justify-center shrink-0">
                       <LucideSvg name="trophy" className="w-5 h-5" />
                     </div>
                     <div className="leading-tight">
@@ -1575,8 +1530,8 @@ export default function NusaDashboard({
 
                 {/* Stat 4: Poin */}
                 <Liquid.Item observe>
-                  <div className="glass rounded-2xl px-4 py-3.5 bg-white border border-slate-100 flex items-center gap-3.5 transition-transform duration-300 hover:scale-[1.06]">
-                    <div className="w-10 h-10 rounded-full bg-[#FDE29F] text-amber-600 flex items-center justify-center shrink-0">
+                  <div className="glass rounded-2xl px-4 py-3.5 bg-white border border-slate-100 flex items-center gap-3.5">
+                    <div className="w-10 h-10 rounded-full bg-[#FDE29F] text-amber-800 flex items-center justify-center shrink-0">
                       <LucideSvg name="star" className="w-5 h-5" filled />
                     </div>
                     <div className="leading-tight">
@@ -1589,8 +1544,8 @@ export default function NusaDashboard({
                 </Liquid.Item>
 
                 {/* Primary CTA Button: Lanjut Belajar -> */}
-                <Liquid.Item observe className="col-span-2 sm:col-span-4 lg:col-span-1">
-                  <div className="flex items-center relative">
+                <Liquid.Item observe>
+                  <div className="col-span-2 sm:col-span-4 lg:col-span-1 flex items-center relative">
                     <svg
                       className="absolute -top-2.5 -right-1.5 w-6 h-6 text-amber-400 pointer-events-none z-10"
                       viewBox="0 0 24 24"
@@ -1607,7 +1562,7 @@ export default function NusaDashboard({
                     <button
                       type="button"
                       onClick={() => openProvinceById(isPremium ? 'aceh' : 'jatim')}
-                      className="w-full h-full min-h-[56px] bg-[#E11D48] hover:bg-[#BE123C] text-white font-bold text-sm px-6 py-3.5 rounded-full flex items-center justify-center gap-2.5 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                      className="w-full h-full min-h-[56px] bg-[#E11D48] hover:bg-[#BE123C] text-white font-bold text-sm px-6 py-3.5 rounded-full flex items-center justify-center gap-2.5 transition-[background-color,scale] duration-150 active:scale-[0.98] cursor-pointer"
                     >
                       <span>Lanjut Belajar</span>
                       <LucideSvg name="arrow-right" className="w-4 h-4" />
@@ -1628,8 +1583,8 @@ export default function NusaDashboard({
                     <h2 className="text-base sm:text-lg font-extrabold text-slate-800">
                       Peta Eksplorasi Indonesia
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Klik provinsi untuk melihat detail budaya dan tantangannya.
+                    <p className="text-sm text-slate-600 text-pretty">
+                      Pilih provinsi untuk melihat detail budaya dan tantangannya.
                       {!isPremium && ' Provinsi berikon kunci khusus pelanggan Premium.'}
                     </p>
                   </div>
@@ -1650,10 +1605,11 @@ export default function NusaDashboard({
                         key={reg}
                         type="button"
                         onClick={() => handleSelectRegion(reg)}
+                        aria-pressed={mapRegion === reg}
                         className={
                           mapRegion === reg
-                            ? 'px-4 py-1.5 rounded-full text-xs font-bold bg-[#E11D48] text-white transition cursor-pointer'
-                            : 'px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-white transition cursor-pointer'
+                            ? 'px-3.5 min-h-9 pointer-coarse:min-h-11 rounded-full text-xs font-bold bg-[#E11D48] text-white transition-colors cursor-pointer'
+                            : 'px-3.5 min-h-9 pointer-coarse:min-h-11 rounded-full text-xs font-bold text-slate-600 hover:bg-white transition-colors cursor-pointer'
                         }
                       >
                         {label}
@@ -1670,6 +1626,7 @@ export default function NusaDashboard({
                 <div
                   ref={mapHostRef}
                   className="map-canvas absolute inset-0"
+                  role="region"
                   aria-label="Peta interaktif budaya Indonesia"
                   aria-busy={!mapReady}
                 />
@@ -1697,7 +1654,7 @@ export default function NusaDashboard({
                   )}
                   <span>
                     <i className="lg all" />
-                    38 provinsi
+                    {provinces.length} provinsi
                   </span>
                 </div>
 
@@ -1714,297 +1671,308 @@ export default function NusaDashboard({
             </section>
 
             {/* BOTTOM 2-COLUMN SECTION */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* LEFT COLUMN: TOP 5 PROVINSI PALING AKTIF */}
-              <div className="lg:col-span-5 rounded-3xl p-5 sm:p-6 bg-white shadow-card border border-slate-100 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between mb-5">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-500 flex items-center justify-center">
-                        <LucideSvg name="trophy" className="w-4 h-4" />
-                      </div>
-                      <h2 className="text-base font-extrabold text-slate-800">
-                        Top 5 Provinsi Paling Aktif
-                      </h2>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => switchTab('koleksi')}
-                      className="text-xs font-bold text-[#E11D48] hover:underline flex items-center gap-1 cursor-pointer"
-                    >
-                      <span>Lihat Semua</span>
-                      <LucideSvg name="arrow-right" className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-3.5">
-                    {topFiveProvinces.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => openProvinceById(item.id)}
-                        className="w-full flex items-center gap-3 p-2 rounded-2xl hover:bg-rose-50/60 cursor-pointer transition group text-left"
-                      >
-                        <span className="w-6 h-6 rounded-full bg-rose-50 text-[#E11D48] font-extrabold text-xs flex items-center justify-center shrink-0">
-                          {item.rank}.
-                        </span>
-                        <img
-                          src={item.image}
-                          alt={item.name}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-12 h-8 rounded-full object-cover shrink-0 shadow-xs"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <span className="text-xs sm:text-sm font-bold text-slate-800 group-hover:text-[#E11D48] truncate block mb-1.5">
-                            {item.name}
-                          </span>
-                          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-[#0D5C46] rounded-full"
-                              style={{ width: `${item.pct}%` }}
-                            />
-                          </div>
-                        </div>
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-700 pl-2 shrink-0 flex items-center gap-1.5">
-                          {!isProvinceUnlocked(item.id, isPremium) && (
-                            <LucideSvg name="lock" className="w-3.5 h-3.5 text-slate-500" />
-                          )}
-                          {item.pct}%
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* RIGHT COLUMN: PROGRES BELAJAR ANDA */}
-              <div className="lg:col-span-7 rounded-3xl p-5 sm:p-6 bg-white shadow-card border border-slate-100 flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center">
-                      <LucideSvg name="bar-chart-3" className="w-4 h-4" />
-                    </div>
-                    <h2 className="text-base font-extrabold text-slate-800">
-                      Progres Belajar Anda
-                    </h2>
-                  </div>
-
-                  <select
-                    value={timeframe}
-                    onChange={(e) => {
-                      const next = e.target.value as '7days' | '30days'
-                      setTimeframe(next)
-                      setSelectedPointIdx(next === '7days' ? 4 : 2)
-                      pushToast(
-                        next === '30days'
-                          ? 'Menampilkan statistik belajar 30 hari terakhir'
-                          : 'Menampilkan statistik belajar 7 hari terakhir',
-                      )
-                    }}
-                    aria-label="Rentang waktu progres belajar"
-                    className="text-xs font-bold text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-xl px-3 py-1.5 outline-none cursor-pointer transition"
+            {(topProvinces.length > 0 || hasChart) && (
+              <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* LEFT COLUMN: PROVINSI PALING AKTIF */}
+                {topProvinces.length > 0 && (
+                  <div
+                    className={`${hasChart ? 'lg:col-span-5' : 'lg:col-span-12'} rounded-3xl p-5 sm:p-6 bg-white shadow-card border border-slate-100 flex flex-col justify-between`}
                   >
-                    <option value="7days">7 Hari Terakhir</option>
-                    <option value="30days">30 Hari Terakhir</option>
-                  </select>
-                </div>
-
-                {/* Smooth Spline Line & Area Chart */}
-                <div className="relative w-full h-64 sm:h-72 mt-2">
-                  <svg viewBox="0 0 600 250" className="w-full h-full overflow-visible">
-                    <defs>
-                      <linearGradient id="nusaAreaTealGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#14B8A6" stopOpacity="0.22" />
-                        <stop offset="100%" stopColor="#14B8A6" stopOpacity="0.0" />
-                      </linearGradient>
-                    </defs>
-
-                    {/* Subtle Vertical Grid Lines */}
-                    <g stroke="#F1F5F9" strokeWidth="1.5">
-                      {currentPoints.map((pt) => (
-                        <line key={pt.day} x1={pt.x} y1="30" x2={pt.x} y2="210" />
-                      ))}
-                    </g>
-
-                    {timeframe === '7days' ? (
-                      <>
-                        <path
-                          d="M 50 155 C 90 150, 105 144, 133 138 C 165 130, 185 114, 216 110 C 250 105, 270 104, 300 96 C 335 86, 355 64, 383 64 C 415 64, 438 86, 466 94 C 500 104, 525 104, 550 100 L 550 210 L 50 210 Z"
-                          fill="url(#nusaAreaTealGrad)"
-                        />
-                        <path
-                          d="M 50 155 C 90 150, 105 144, 133 138 C 165 130, 185 114, 216 110 C 250 105, 270 104, 300 96 C 335 86, 355 64, 383 64 C 415 64, 438 86, 466 94 C 500 104, 525 104, 550 100"
-                          fill="none"
-                          stroke="#14B8A6"
-                          strokeWidth="3.5"
-                          strokeLinecap="round"
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <path
-                          d="M 50 148 C 100 140, 135 128, 175 120 C 225 108, 260 86, 300 82 C 350 78, 385 98, 425 96 C 475 94, 515 76, 550 68 L 550 210 L 50 210 Z"
-                          fill="url(#nusaAreaTealGrad)"
-                        />
-                        <path
-                          d="M 50 148 C 100 140, 135 128, 175 120 C 225 108, 260 86, 300 82 C 350 78, 385 98, 425 96 C 475 94, 515 76, 550 68"
-                          fill="none"
-                          stroke="#14B8A6"
-                          strokeWidth="3.5"
-                          strokeLinecap="round"
-                        />
-                      </>
-                    )}
-
-                    {/* Interactive Data Points */}
-                    <g>
-                      {currentPoints.map((pt, idx) => {
-                        const isPeak = pt.day === activeChartPoint.day
-                        return (
-                          <g
-                            key={pt.day}
-                            className="cursor-pointer"
-                            onClick={() => setSelectedPointIdx(idx)}
-                          >
-                            {isPeak && (
-                              <circle cx={pt.x} cy={pt.y} r="11" fill="#F59E0B" opacity="0.22" />
-                            )}
-                            <circle
-                              cx={pt.x}
-                              cy={pt.y}
-                              r={isPeak ? 6 : 5}
-                              fill={isPeak ? '#F59E0B' : '#FFFFFF'}
-                              stroke={isPeak ? '#FFFFFF' : '#14B8A6'}
-                              strokeWidth={isPeak ? 2.5 : 3}
-                            />
-                          </g>
-                        )
-                      })}
-                    </g>
-
-                    {/* Floating Tooltip Pill */}
-                    <g
-                      transform={`translate(${activeChartPoint.x}, ${activeChartPoint.y - 36})`}
-                      className="transition-transform duration-300"
-                    >
-                      <rect
-                        x="-36"
-                        y="-14"
-                        width="72"
-                        height="26"
-                        rx="13"
-                        fill="#FFFFFF"
-                        stroke="#E2E8F0"
-                        strokeWidth="1"
-                        filter="drop-shadow(0 4px 6px rgba(0,0,0,0.06))"
-                      />
-                      <text
-                        x="0"
-                        y="3"
-                        textAnchor="middle"
-                        fill="#1E293B"
-                        fontSize="11"
-                        fontWeight="800"
-                      >
-                        {activeChartPoint.label}
-                      </text>
-                    </g>
-
-                    {/* X-Axis Labels */}
-                    <g fill="#94A3B8" fontSize="11" fontWeight="600" textAnchor="middle">
-                      {currentPoints.map((pt) => (
-                        <text
-                          key={pt.day}
-                          x={pt.x}
-                          y="232"
-                          fill={pt.day === activeChartPoint.day ? '#475569' : '#94A3B8'}
-                          fontWeight={pt.day === activeChartPoint.day ? '700' : '600'}
+                    <div>
+                      <div className="flex items-center justify-between mb-5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-500 flex items-center justify-center">
+                            <LucideSvg name="trophy" className="w-4 h-4" />
+                          </div>
+                          <h2 className="text-base font-extrabold text-slate-800">
+                            Provinsi Paling Aktif
+                          </h2>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => switchTab('koleksi')}
+                          className="min-h-11 shrink-0 text-xs font-bold text-[#BE123C] hover:underline flex items-center gap-1 cursor-pointer"
                         >
-                          {pt.day}
-                        </text>
-                      ))}
-                    </g>
-                  </svg>
-                </div>
-              </div>
-            </section>
+                          <span>Lihat Semua</span>
+                          <LucideSvg name="arrow-right" className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="space-y-3.5">
+                        {topProvinces.map((item, idx) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => openProvinceById(item.id)}
+                            className="w-full flex items-center gap-3 p-2 rounded-2xl hover:bg-rose-50/60 cursor-pointer transition group text-left"
+                          >
+                            <span className="w-6 h-6 rounded-full bg-rose-50 text-[#BE123C] font-extrabold text-xs flex items-center justify-center shrink-0">
+                              {idx + 1}
+                            </span>
+                            <img
+                              src={item.image}
+                              alt={item.alt}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-12 h-9 rounded-lg object-cover shrink-0 shadow-xs"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <span className="text-xs sm:text-sm font-bold text-slate-800 group-hover:text-[#E11D48] truncate block mb-1.5">
+                                {item.name}
+                              </span>
+                              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-[#0D5C46] rounded-full"
+                                  style={{ width: `${item.pct}%` }}
+                                />
+                              </div>
+                            </div>
+                            <span className="text-xs sm:text-sm font-extrabold text-slate-700 w-16 shrink-0 flex items-center justify-end gap-1.5">
+                              {!isProvinceUnlocked(item.id, isPremium) && (
+                                <LucideSvg name="lock" className="w-3.5 h-3.5 text-slate-500" />
+                              )}
+                              {item.pct}%
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* RIGHT COLUMN: PROGRES BELAJAR ANDA */}
+                {hasChart && (
+                  <div
+                    className={`${topProvinces.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'} rounded-3xl p-5 sm:p-6 bg-white shadow-card border border-slate-100 flex flex-col justify-between`}
+                  >
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center">
+                          <LucideSvg name="bar-chart-3" className="w-4 h-4" />
+                        </div>
+                        <h2 className="text-base font-extrabold text-slate-800">
+                          Progres Belajar Anda
+                        </h2>
+                      </div>
+
+                      <select
+                        value={timeframe}
+                        onChange={(e) => {
+                          setTimeframe(e.target.value as '7days' | '30days')
+                          setSelectedPointIdx(6)
+                        }}
+                        aria-label="Rentang waktu progres belajar"
+                        className="text-xs pointer-coarse:text-base font-bold text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-xl px-3 min-h-9 pointer-coarse:min-h-11 cursor-pointer transition-colors"
+                      >
+                        <option value="7days">7 Hari Terakhir</option>
+                        <option value="30days">30 Hari Terakhir</option>
+                      </select>
+                    </div>
+
+                    {/* Smooth Spline Line & Area Chart */}
+                    <div className="w-full mt-2">
+                      <svg
+                        viewBox="0 0 600 250"
+                        className="w-full h-auto overflow-visible"
+                        role="group"
+                        aria-label="Grafik XP per periode"
+                      >
+                        <defs>
+                          <linearGradient id="nusaAreaTealGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#14B8A6" stopOpacity="0.22" />
+                            <stop offset="100%" stopColor="#14B8A6" stopOpacity="0.0" />
+                          </linearGradient>
+                        </defs>
+
+                        {/* Subtle Vertical Grid Lines */}
+                        <g stroke="#F1F5F9" strokeWidth="1.5">
+                          {chartPoints.map((pt) => (
+                            <line key={pt.day} x1={pt.x} y1="30" x2={pt.x} y2="210" />
+                          ))}
+                        </g>
+
+                        <path
+                          d={`${chartLine} L 550 210 L 50 210 Z`}
+                          fill="url(#nusaAreaTealGrad)"
+                        />
+                        <path
+                          d={chartLine}
+                          fill="none"
+                          stroke="#14B8A6"
+                          strokeWidth="3.5"
+                          strokeLinecap="round"
+                        />
+
+                        {/* Interactive Data Points */}
+                        <g>
+                          {chartPoints.map((pt, idx) => {
+                            const isPeak = pt.day === activeChartPoint.day
+                            return (
+                              <g
+                                key={pt.day}
+                                className="chart-point"
+                                role="button"
+                                tabIndex={0}
+                                aria-label={`${pt.day}: ${pt.label}`}
+                                aria-pressed={isPeak}
+                                onClick={() => setSelectedPointIdx(idx)}
+                                onKeyDown={(event) => {
+                                  if (event.key !== 'Enter' && event.key !== ' ') return
+                                  event.preventDefault()
+                                  setSelectedPointIdx(idx)
+                                }}
+                              >
+                                {/* Hit area: the whole day column, not a 10px dot */}
+                                <rect
+                                  x={pt.x - 40}
+                                  y="30"
+                                  width="80"
+                                  height="210"
+                                  fill="transparent"
+                                />
+                                {isPeak && (
+                                  <circle
+                                    cx={pt.x}
+                                    cy={pt.y}
+                                    r="11"
+                                    fill="#F59E0B"
+                                    opacity="0.22"
+                                  />
+                                )}
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={isPeak ? 6 : 5}
+                                  fill={isPeak ? '#F59E0B' : '#FFFFFF'}
+                                  stroke={isPeak ? '#FFFFFF' : '#14B8A6'}
+                                  strokeWidth={isPeak ? 2.5 : 3}
+                                />
+                              </g>
+                            )
+                          })}
+                        </g>
+
+                        {/* Floating Tooltip Pill */}
+                        <g
+                          transform={`translate(${activeChartPoint.x}, ${activeChartPoint.y - 36})`}
+                          pointerEvents="none"
+                        >
+                          <g className="max-sm:[transform:scale(1.7)]">
+                            <rect
+                              x="-36"
+                              y="-14"
+                              width="72"
+                              height="26"
+                              rx="13"
+                              fill="#FFFFFF"
+                              stroke="#E2E8F0"
+                              strokeWidth="1"
+                              filter="drop-shadow(0 4px 6px rgba(0,0,0,0.06))"
+                            />
+                            <text
+                              x="0"
+                              y="3"
+                              textAnchor="middle"
+                              fill="#1E293B"
+                              fontSize="11"
+                              fontWeight="800"
+                            >
+                              {activeChartPoint.label}
+                            </text>
+                          </g>
+                        </g>
+
+                        {/* X-Axis Labels */}
+                        <g
+                          className="text-[20px] sm:text-[12px]"
+                          fontWeight="700"
+                          textAnchor="middle"
+                          aria-hidden
+                        >
+                          {chartPoints.map((pt) => (
+                            <text
+                              key={pt.day}
+                              x={pt.x}
+                              y="232"
+                              fill={pt.day === activeChartPoint.day ? '#1E293B' : '#64748B'}
+                            >
+                              {pt.day}
+                            </text>
+                          ))}
+                        </g>
+                      </svg>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* BOTTOM ACHIEVEMENT BANNER */}
-            <section className="relative overflow-hidden rounded-3xl bg-[#FFF8E7] border border-amber-200/60 shadow-card">
-              <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-5 sm:px-8 sm:py-5 relative z-10">
-                <div className="flex items-center gap-4 sm:gap-6">
-                  {/* Left Scenic Temple Illustration */}
-                  <div className="hidden sm:block w-32 h-20 rounded-2xl overflow-hidden shrink-0 relative bg-white">
-                    <svg viewBox="0 0 160 100" className="w-full h-full object-cover" aria-hidden>
-                      <rect width="160" height="100" fill="#D8EFEA" />
-                      <path d="M0 64 Q45 44 95 58 T160 52 L160 100 L0 100 Z" fill="#9AD3C8" />
-                      <g transform="translate(42, 8)">
-                        <rect x="14" y="64" width="32" height="12" fill="#2D4A46" />
-                        <path d="M8 64 L30 55 L52 64 Z" fill="#1E3532" />
-                        <path d="M11 55 L30 46 L49 55 Z" fill="#253F3C" />
-                        <path d="M14 46 L30 37 L46 46 Z" fill="#1E3532" />
-                        <path d="M17 37 L30 29 L43 37 Z" fill="#253F3C" />
-                        <path d="M20 29 L30 21 L40 29 Z" fill="#1E3532" />
-                        <line x1="30" y1="13" x2="30" y2="21" stroke="#1E3532" strokeWidth="2" />
-                      </g>
-                      <g transform="translate(92, 34)">
-                        <rect x="6" y="40" width="16" height="8" fill="#2D4A46" />
-                        <path d="M2 40 L14 34 L26 40 Z" fill="#1E3532" />
-                        <path d="M5 34 L14 28 L23 34 Z" fill="#253F3C" />
-                      </g>
-                      <path d="M0 100 L0 74 Q42 68 78 88 L160 82 L160 100 Z" fill="#2A7560" />
-                    </svg>
+            {exploredCount > 0 && (
+              <section className="relative overflow-hidden rounded-3xl bg-[#FFF8E7] border border-amber-200/60 shadow-card">
+                <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-5 sm:px-8 sm:py-5 relative z-10">
+                  <div className="flex items-center gap-4 sm:gap-6">
+                    {/* Left Scenic Temple Illustration */}
+                    <div className="hidden sm:block w-32 h-20 rounded-2xl overflow-hidden shrink-0 relative bg-white">
+                      <svg viewBox="0 0 160 100" className="w-full h-full object-cover" aria-hidden>
+                        <rect width="160" height="100" fill="#D8EFEA" />
+                        <path d="M0 64 Q45 44 95 58 T160 52 L160 100 L0 100 Z" fill="#9AD3C8" />
+                        <g transform="translate(42, 8)">
+                          <rect x="14" y="64" width="32" height="12" fill="#2D4A46" />
+                          <path d="M8 64 L30 55 L52 64 Z" fill="#1E3532" />
+                          <path d="M11 55 L30 46 L49 55 Z" fill="#253F3C" />
+                          <path d="M14 46 L30 37 L46 46 Z" fill="#1E3532" />
+                          <path d="M17 37 L30 29 L43 37 Z" fill="#253F3C" />
+                          <path d="M20 29 L30 21 L40 29 Z" fill="#1E3532" />
+                          <line x1="30" y1="13" x2="30" y2="21" stroke="#1E3532" strokeWidth="2" />
+                        </g>
+                        <g transform="translate(92, 34)">
+                          <rect x="6" y="40" width="16" height="8" fill="#2D4A46" />
+                          <path d="M2 40 L14 34 L26 40 Z" fill="#1E3532" />
+                          <path d="M5 34 L14 28 L23 34 Z" fill="#253F3C" />
+                        </g>
+                        <path d="M0 100 L0 74 Q42 68 78 88 L160 82 L160 100 Z" fill="#2A7560" />
+                      </svg>
+                    </div>
+
+                    {/* Circular Gold Star Icon */}
+                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-amber-400 flex items-center justify-center text-white shadow-md shrink-0">
+                      <LucideSvg name="star" className="w-6 h-6 sm:w-7 sm:h-7" filled />
+                    </div>
+
+                    {/* Motivational Copy */}
+                    <div>
+                      <h3 className="text-base sm:text-lg font-extrabold text-slate-800">
+                        Hebat sekali!
+                      </h3>
+                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        Kamu sudah menjelajahi{' '}
+                        <span className="font-bold text-[#0D5C46]">{exploredCount} provinsi</span>{' '}
+                        sejauh ini! Terus belajar untuk membuka lebih banyak cerita Indonesia.
+                      </p>
+                    </div>
                   </div>
 
-                  {/* Circular Gold Star Icon */}
-                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-amber-400 flex items-center justify-center text-white shadow-md shrink-0 animate-float">
-                    <LucideSvg name="star" className="w-6 h-6 sm:w-7 sm:h-7" filled />
-                  </div>
-
-                  {/* Motivational Copy */}
-                  <div>
-                    <h3 className="text-base sm:text-lg font-extrabold text-slate-800">
-                      Hebat sekali!
-                    </h3>
-                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                      Kamu sudah menjelajahi{' '}
-                      <span className="font-bold text-[#0D5C46]">
-                        {exploredDisplayCount} provinsi
-                      </span>{' '}
-                      sejauh ini! Terus belajar untuk membuka lebih banyak cerita Indonesia.
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('profil')}
+                    className="w-full md:w-auto shrink-0 bg-[#E11D48] hover:bg-[#BE123C] text-white font-bold text-xs sm:text-sm px-6 py-3 rounded-full flex items-center justify-center gap-2 transition-colors min-h-11 cursor-pointer"
+                  >
+                    <span>Lihat Pencapaian</span>
+                    <LucideSvg name="arrow-right" className="w-4 h-4" />
+                  </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => switchTab('profil')}
-                  className="w-full md:w-auto shrink-0 bg-[#E11D48] hover:bg-[#BE123C] text-white font-bold text-xs sm:text-sm px-6 py-3 rounded-full flex items-center justify-center gap-2 transition hover:scale-[1.02] cursor-pointer"
-                >
-                  <span>Lihat Pencapaian</span>
-                  <LucideSvg name="arrow-right" className="w-4 h-4" />
-                </button>
-              </div>
-            </section>
+              </section>
+            )}
           </div>
         )}
 
         {/* TAB 2: KOLEKSI BUDAYA */}
         {activeTab === 'koleksi' && (
           <div className="space-y-6">
-            <div className="rounded-3xl p-6 bg-white shadow-card border border-slate-100">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-                <div>
-                  <h2 className="text-xl font-extrabold text-[#0D5C46]">
-                    Koleksi Budaya Nusantara
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-500">
-                    Jelajahi ensiklopedia mini rumah adat, pakaian tradisional, musik, dan kuliner
-                    khas {provinces.length} provinsi.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
+            <div className="rounded-3xl p-4 sm:p-6 bg-white shadow-card border border-slate-100">
+              <div className="mb-6">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="inline-flex items-center gap-1 bg-slate-50 p-1 rounded-full border border-slate-100">
                     {(
                       [
@@ -2018,10 +1986,11 @@ export default function NusaDashboard({
                         key={reg}
                         type="button"
                         onClick={() => setKoleksiRegion(reg)}
+                        aria-pressed={koleksiRegion === reg}
                         className={
                           koleksiRegion === reg
-                            ? 'px-3 py-1 rounded-full text-xs font-bold bg-[#E11D48] text-white'
-                            : 'px-3 py-1 rounded-full text-xs font-semibold text-slate-600 hover:bg-white'
+                            ? 'px-3.5 min-h-9 pointer-coarse:min-h-11 rounded-full text-xs font-bold bg-[#E11D48] text-white'
+                            : 'px-3.5 min-h-9 pointer-coarse:min-h-11 rounded-full text-xs font-bold text-slate-600 hover:bg-white'
                         }
                       >
                         {label}
@@ -2033,15 +2002,38 @@ export default function NusaDashboard({
                       <LucideSvg name="search" className="w-4 h-4" />
                     </span>
                     <input
-                      type="text"
+                      type="search"
+                      aria-label="Cari provinsi atau budaya"
                       value={koleksiSearch}
                       onChange={(e) => setKoleksiSearch(e.target.value)}
-                      placeholder="Cari provinsi atau budaya..."
-                      className="pl-9 pr-4 py-2 rounded-full bg-slate-50 border border-slate-200 text-xs font-medium outline-none focus:border-[#0D5C46] w-full sm:w-60"
+                      placeholder="Cari provinsi atau budaya…"
+                      className="pl-9 pr-4 min-h-11 rounded-full bg-slate-50 border border-slate-200 text-sm pointer-coarse:text-base font-medium w-full sm:w-72"
                     />
                   </div>
                 </div>
               </div>
+
+              {filteredProvinces.length === 0 && (
+                <div className="py-14 text-center" role="status">
+                  <p className="text-base font-extrabold text-slate-800">
+                    Belum ada yang cocok
+                    {koleksiSearch.trim() && ` dengan “${koleksiSearch.trim()}”`}
+                  </p>
+                  <p className="text-sm text-slate-600 mt-1 mb-4">
+                    Coba nama provinsi, pulau, atau jenis budaya seperti “Alat musik”.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKoleksiSearch('')
+                      setKoleksiRegion('all')
+                    }}
+                    className="min-h-11 px-5 rounded-full border border-rose-200 bg-rose-50 hover:bg-rose-100 text-sm font-bold text-[#BE123C] transition-colors cursor-pointer"
+                  >
+                    Tampilkan semua provinsi
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {filteredProvinces.map((prov) => {
@@ -2056,27 +2048,27 @@ export default function NusaDashboard({
                       key={prov.id}
                       type="button"
                       onClick={() => openProvinceById(prov.id)}
-                      className="text-left rounded-2xl border border-slate-100 overflow-hidden bg-white hover:shadow-md transition cursor-pointer group flex flex-col"
+                      className="text-left rounded-2xl border border-slate-100 overflow-hidden bg-white hover:shadow-md transition-shadow cursor-pointer flex flex-col"
                     >
-                      <div className="h-40 overflow-hidden relative w-full bg-white">
+                      <div className="h-40 overflow-hidden relative w-full bg-slate-100">
                         <img
                           src={firstCard?.image}
                           alt={firstCard?.alt || prov.name}
                           loading="lazy"
                           decoding="async"
-                          className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-300${locked ? ' grayscale' : ''}`}
+                          className={`w-full h-full object-cover${locked ? ' grayscale' : ''}`}
                         />
-                        <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-white/90 text-[#0D5C46] text-[10px] font-extrabold">
+                        <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-white text-[#0D5C46] text-[11px] font-extrabold">
                           {regionLabelFor(reg)}
                         </span>
                         {locked ? (
-                          <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-slate-800/90 text-white text-[10px] font-extrabold flex items-center gap-1">
+                          <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-slate-800/90 text-white text-[11px] font-extrabold flex items-center gap-1">
                             <LucideSvg name="lock" className="w-3 h-3" />
                             Premium
                           </span>
                         ) : (
                           isDone && (
-                            <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                            <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-emerald-700 text-white text-[11px] font-extrabold">
                               Tuntas
                             </span>
                           )
@@ -2084,10 +2076,12 @@ export default function NusaDashboard({
                       </div>
                       <div className="p-4 flex-1 flex flex-col justify-between w-full">
                         <div>
-                          <h3 className="font-extrabold text-slate-800 text-sm mb-1">
+                          <h3 className="font-extrabold text-slate-800 text-base mb-1">
                             {prov.name}
                           </h3>
-                          <p className="text-xs text-slate-500 line-clamp-2 mb-3">{adv?.intro}</p>
+                          <p className="text-[13px] leading-relaxed text-slate-600 line-clamp-2 mb-3">
+                            {adv?.intro}
+                          </p>
                         </div>
                         <div className="flex items-center justify-between text-[11px] font-bold text-[#0D5C46] gap-2">
                           <span className="truncate">
@@ -2105,54 +2099,7 @@ export default function NusaDashboard({
           </div>
         )}
 
-        {/* TAB 3: PERINGKAT (LEADERBOARD) */}
-        {activeTab === 'peringkat' && (
-          <div className="space-y-6">
-            <div className="rounded-3xl p-6 bg-white shadow-card border border-slate-100">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-                <div>
-                  <h2 className="text-xl font-extrabold text-[#0D5C46]">
-                    Papan Peringkat Penjelajah
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-500">
-                    Kumpulkan XP dari kuis budaya untuk naik ke Liga Nusantara Emas!
-                  </p>
-                </div>
-                <span className="px-3.5 py-1.5 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold">
-                  Musim Aktif 2026
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {leaderboardRows.map((u) => (
-                  <div
-                    key={u.name}
-                    className={`flex items-center justify-between p-3.5 rounded-2xl ${
-                      u.isUser
-                        ? 'bg-rose-50 border border-rose-200'
-                        : 'bg-slate-50/70 border border-slate-100/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <span className="w-7 text-center font-extrabold text-base text-slate-600">
-                        {u.badge}
-                      </span>
-                      <div>
-                        <div className="text-sm font-extrabold text-slate-800">{u.name}</div>
-                        <div className="text-[11px] text-slate-500">Penjelajah dari {u.city}</div>
-                      </div>
-                    </div>
-                    <span className="px-3.5 py-1 rounded-full bg-white text-[#0D5C46] font-extrabold text-xs shadow-xs">
-                      {u.xp} XP
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: PROFIL & PENCAPAIAN */}
+        {/* TAB 3: PROFIL & PENCAPAIAN */}
         {activeTab === 'profil' && (
           <div className="space-y-6">
             <div className="rounded-3xl p-6 bg-white shadow-card border border-slate-100">
@@ -2168,13 +2115,13 @@ export default function NusaDashboard({
                   </div>
                   <div className="text-center sm:text-left">
                     <h2 className="text-xl font-extrabold text-slate-800">{displayName}</h2>
-                    <p className="text-xs text-slate-500 mb-2.5">
+                    <p className="text-sm text-slate-600 mb-2.5 break-all">
                       {level.title} Tingkat {level.level} •{' '}
-                      {demoUser ? demoUser.email : 'Bergabung sejak 2026'}
+                      {demoUser ? demoUser.email : 'Belum masuk akun'}
                     </p>
                     <div className="flex flex-wrap justify-center sm:justify-start gap-2">
                       <span className="px-3 py-1 rounded-full bg-emerald-50 text-[#0D5C46] text-xs font-bold">
-                        {exploredDisplayCount}/{provinces.length} Provinsi Terbuka
+                        {clearedCount}/{provinces.length} Provinsi Tuntas
                       </span>
                       <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-700 text-xs font-bold">
                         {unlockedBadgesCount} Lencana Diraih
@@ -2191,7 +2138,7 @@ export default function NusaDashboard({
                     <button
                       type="button"
                       onClick={onOpenPremium}
-                      className="px-4 py-2.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-extrabold transition cursor-pointer"
+                      className="px-5 min-h-11 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white text-sm font-extrabold transition-colors cursor-pointer"
                     >
                       Upgrade Premium
                     </button>
@@ -2199,35 +2146,35 @@ export default function NusaDashboard({
                   <button
                     type="button"
                     onClick={onOpenAuth}
-                    className="px-4 py-2.5 rounded-full border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-[#E11D48] text-xs font-extrabold transition cursor-pointer"
+                    className="px-5 min-h-11 rounded-full border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-[#BE123C] text-sm font-extrabold transition-colors cursor-pointer"
                   >
-                    {demoUser ? 'Kelola Akun' : 'Hubungkan Gmail'}
+                    {demoUser ? 'Kelola Akun' : 'Masuk atau daftar'}
                   </button>
                 </div>
               </div>
 
-              <h3 className="text-base font-extrabold text-slate-800 mt-6 mb-4">
-                Lencana Pencapaian Anda ({unlockedBadgesCount}/{ACHIEVEMENTS.length})
-              </h3>
+              <h2 className="text-base font-extrabold text-slate-800 mt-6 mb-4">
+                Lencana Pencapaian Anda ({unlockedBadgesCount}/{achievements.length})
+              </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                {ACHIEVEMENTS.map((b) => (
+                {achievements.map((b) => (
                   <div
                     key={b.title}
-                    className={`p-4 rounded-2xl border text-center transition ${
+                    className={`p-4 rounded-2xl border text-center ${
                       b.unlocked
                         ? 'bg-amber-50 border-amber-100'
-                        : 'bg-slate-50/70 border-slate-200/70 opacity-60'
+                        : 'bg-slate-50 border-slate-200 border-dashed'
                     }`}
                   >
                     <div
                       className={`w-11 h-11 rounded-full flex items-center justify-center mx-auto mb-2.5 shadow-xs ${
-                        b.unlocked ? 'bg-amber-400 text-white' : 'bg-slate-300 text-white'
+                        b.unlocked ? 'bg-amber-300 text-amber-950' : 'bg-slate-200 text-slate-600'
                       }`}
                     >
-                      <LucideSvg name={b.icon} className="w-5 h-5" />
+                      <LucideSvg name={b.unlocked ? b.icon : 'lock'} className="w-5 h-5" />
                     </div>
-                    <div className="text-xs font-extrabold text-slate-800 mb-1">{b.title}</div>
-                    <div className="text-[11px] text-slate-500">{b.desc}</div>
+                    <div className="text-sm font-extrabold text-slate-800 mb-1">{b.title}</div>
+                    <div className="text-xs text-slate-600 text-pretty">{b.desc}</div>
                   </div>
                 ))}
               </div>
@@ -2238,104 +2185,91 @@ export default function NusaDashboard({
 
       {/* INTERACTIVE PROVINCE & PICTURE QUIZ MODAL */}
       {selectedProvince && activeAdventure && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
-          onMouseDown={closeProvinceModal}
-        >
-          <div
-            className="bg-white rounded-3xl max-w-xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-rose-100/50 transform transition-all"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
+        <Modal label={`Provinsi ${selectedProvince.name}`} onClose={closeProvinceModal}>
+          <div className="bg-white rounded-3xl max-w-xl w-full max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl">
             {/* Modal Header Image */}
-            <div className="relative h-44 sm:h-52 bg-[#881337] overflow-hidden">
+            <div className="relative h-44 sm:h-52 bg-slate-200 overflow-hidden">
               <img
                 src={
                   modalStep === 'quiz' && activeQuestion?.image
                     ? activeQuestion.image
-                    : activeCard?.image || activeHighlight?.thumb || ''
+                    : activeCard?.image || undefined
                 }
-                alt={selectedProvince.name}
+                alt={
+                  (modalStep === 'quiz' ? activeQuestion?.alt : activeCard?.alt) ||
+                  selectedProvince.name
+                }
                 decoding="async"
-                className="w-full h-full object-cover opacity-90 transition-opacity duration-300"
+                className="w-full h-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-900/85 via-slate-900/30 to-transparent" />
 
               <button
                 type="button"
                 onClick={closeProvinceModal}
-                className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 text-white flex items-center justify-center backdrop-blur-xs transition cursor-pointer"
+                className="absolute z-10 top-3 right-3 w-11 h-11 rounded-full bg-black/60 hover:bg-black/75 text-white flex items-center justify-center transition-colors cursor-pointer"
                 aria-label="Tutup modal"
               >
                 <LucideSvg name="x" className="w-5 h-5" />
               </button>
 
-              <div className="absolute bottom-4 left-6 right-6 text-white">
-                <span className="inline-block px-3 py-1 rounded-full bg-[#E11D48] text-white text-[10px] font-extrabold uppercase tracking-wider mb-1.5 shadow-xs">
-                  {regionLabelFor(regionForProvince(selectedProvince.id))} •{' '}
-                  {selectedProvince.island}
-                </span>
-                <h3 className="text-xl sm:text-2xl font-extrabold">
-                  Provinsi {selectedProvince.name}
-                </h3>
-                <p className="text-xs text-rose-100 line-clamp-1">
-                  {activeHighlight?.tagline ||
-                    activeAdventure.cards.map((c) => c.title).join(' • ')}
-                </p>
-              </div>
+              {/* The quiz asks about this photo, so nothing may cover it there. */}
+              {modalStep === 'story' && (
+                <div className="absolute inset-x-0 bottom-0 px-6 pb-4 pt-14 text-white bg-gradient-to-t from-slate-900/90 to-transparent">
+                  <span className="text-xs font-bold text-white/90 block mb-0.5">
+                    {regionLabelFor(regionForProvince(selectedProvince.id))} •{' '}
+                    {selectedProvince.island}
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-balance">
+                    Provinsi {selectedProvince.name}
+                  </h2>
+                  <p className="text-[13px] text-white/90 line-clamp-1">
+                    {activeHighlight?.tagline ||
+                      activeAdventure.cards.map((c) => c.title).join(' • ')}
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Modal Body */}
             <div className="p-6">
               {modalStep === 'story' ? (
                 <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2 text-xs font-bold text-[#E11D48]">
-                      <LucideSvg name="sparkles" className="w-4 h-4" />
-                      <span>
-                        Pengantar Budaya ({cardIndex + 1}/{activeAdventure.cards.length})
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      {activeAdventure.cards.map((c, idx) => (
-                        <button
-                          key={c.title}
-                          type="button"
-                          onClick={() => setCardIndex(idx)}
-                          className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                            idx === cardIndex ? 'w-6 bg-[#E11D48]' : 'w-2 bg-slate-200'
-                          }`}
-                          aria-label={`Materi ${idx + 1}: ${c.title}`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
                   {activeCard && (
                     <div className="mb-4">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
-                        {activeCard.label}
-                      </span>
-                      <h4 className="text-base font-extrabold text-slate-800 mt-0.5 mb-1.5">
+                      <p className="flex items-center justify-between gap-3 text-xs font-bold text-[#BE123C]">
+                        <span>{activeCard.label}</span>
+                        <span className="text-slate-600">
+                          Cerita {cardIndex + 1} dari {activeAdventure.cards.length}
+                        </span>
+                      </p>
+                      <h3 className="text-lg font-extrabold text-slate-800 mt-1 mb-1.5 text-balance">
                         {activeCard.title}
-                      </h4>
-                      <p className="text-sm text-slate-600 leading-relaxed">{activeCard.text}</p>
-                      <p className="text-[11px] text-slate-500 mt-2">Sumber: {activeCard.source}</p>
+                      </h3>
+                      <p className="text-[15px] text-slate-700 leading-relaxed text-pretty">
+                        {activeCard.text}
+                      </p>
+                      <p className="text-xs text-slate-600 mt-2">
+                        Sumber: {activeCard.source}
+                        {activeCard.credit &&
+                          ` · Foto: ${activeCard.credit.replace(/^foto:?\s*/i, '')}`}
+                      </p>
                     </div>
                   )}
 
-                  <div className="grid grid-cols-3 gap-2.5 mb-6">
-                    {activeAdventure.cards.slice(0, 3).map((c, idx) => (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-6">
+                    {activeAdventure.cards.map((c, idx) => (
                       <button
                         key={c.title}
                         type="button"
                         onClick={() => setCardIndex(idx)}
-                        className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                        aria-pressed={cardIndex === idx}
+                        className={`p-3 min-w-0 rounded-2xl border text-left transition-colors cursor-pointer ${
                           cardIndex === idx
                             ? 'bg-rose-50/70 border-rose-200'
                             : 'bg-slate-50 border-slate-100 hover:bg-slate-100/70'
                         }`}
                       >
-                        <span className="text-[10px] font-bold text-slate-500 uppercase block truncate">
+                        <span className="text-[11px] font-bold text-slate-600 block truncate">
                           {c.label}
                         </span>
                         <span className="text-xs font-extrabold text-slate-800 mt-0.5 block truncate">
@@ -2345,12 +2279,12 @@ export default function NusaDashboard({
                     ))}
                   </div>
 
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
                     {cardIndex < activeAdventure.cards.length - 1 ? (
                       <button
                         type="button"
                         onClick={() => setCardIndex((i) => i + 1)}
-                        className="px-5 py-2.5 rounded-full text-xs font-bold text-[#E11D48] bg-rose-50 hover:bg-rose-100 transition cursor-pointer"
+                        className="px-5 min-h-11 rounded-full text-sm font-bold text-[#BE123C] bg-rose-50 hover:bg-rose-100 transition-colors cursor-pointer"
                       >
                         Cerita Berikutnya →
                       </button>
@@ -2358,7 +2292,7 @@ export default function NusaDashboard({
                       <button
                         type="button"
                         onClick={closeProvinceModal}
-                        className="px-5 py-2.5 rounded-full text-xs font-bold text-slate-500 hover:bg-slate-100 transition cursor-pointer"
+                        className="px-5 min-h-11 rounded-full text-sm font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                       >
                         Tutup
                       </button>
@@ -2371,25 +2305,26 @@ export default function NusaDashboard({
                         setQuizIndex(0)
                         setSelectedChoice(null)
                         setVerdict(null)
+                        setCheckError(false)
                       }}
-                      className="flex-1 bg-[#E11D48] hover:bg-[#BE123C] text-white font-bold text-xs sm:text-sm px-6 py-3 rounded-full flex items-center justify-center gap-2 transition cursor-pointer"
+                      className="sm:flex-1 min-h-11 bg-[#E11D48] hover:bg-[#BE123C] text-white font-bold text-sm px-6 py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       <LucideSvg name="help-circle" className="w-4 h-4" />
-                      <span>Uji Pemahaman (Kuis +15 XP)</span>
+                      <span>Mulai kuis, 10 detik per soal</span>
                     </button>
                   </div>
                 </div>
               ) : activeQuestion ? (
                 <div>
                   <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-extrabold text-amber-600 bg-amber-50 px-3 py-1 rounded-full">
-                      Kuis Budaya Bergambar ({quizIndex + 1}/{activeAdventure.questions.length})
+                    <span className="text-xs font-extrabold text-amber-900 bg-amber-100 px-3 py-1 rounded-full">
+                      Soal {quizIndex + 1} dari {activeAdventure.questions.length}
                     </span>
                     <span className="flex items-center gap-3">
-                      <span className="text-xs font-bold text-slate-500">+15 XP & +25 Poin</span>
+                      <span className="text-xs font-bold text-slate-600">+15 XP & +25 Poin</span>
                       <span
                         className="relative w-11 h-11 shrink-0"
-                        title={`${timeLeft} detik tersisa`}
+                        role="timer"
                         aria-label={`Waktu tersisa ${timeLeft} detik`}
                       >
                         <svg viewBox="0 0 44 44" className="w-11 h-11 -rotate-90">
@@ -2406,9 +2341,7 @@ export default function NusaDashboard({
                             cy="22"
                             r="18"
                             fill="none"
-                            stroke={
-                              timeLeft > 5 ? '#10B981' : timeLeft > 2 ? '#F59E0B' : '#E11D48'
-                            }
+                            stroke={timeLeft > 5 ? '#10B981' : timeLeft > 2 ? '#F59E0B' : '#E11D48'}
                             strokeWidth="5"
                             strokeLinecap="round"
                             strokeDasharray={2 * Math.PI * 18}
@@ -2423,17 +2356,14 @@ export default function NusaDashboard({
                     </span>
                   </div>
 
-                  <h4 className="text-sm sm:text-base font-extrabold text-slate-800 mb-4">
+                  <h2 className="text-lg font-extrabold text-slate-800 mb-3 text-pretty">
                     {activeQuestion.q}
-                  </h4>
+                  </h2>
 
-                  <div className="flex items-center gap-2 mb-4 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700">
-                    <LucideSvg name="lock" className="w-4 h-4 shrink-0" />
-                    <span className="text-[11px] font-bold leading-snug">
-                      Dilarang menggunakan AI atau mencari jawaban dari sumber lain selama kuis
-                      berlangsung.
-                    </span>
-                  </div>
+                  <p className="text-[13px] text-slate-600 mb-4 text-pretty">
+                    Dilarang menggunakan AI atau mencari jawaban dari sumber lain selama kuis
+                    berlangsung.
+                  </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                     {activeQuestion.options.map((opt, idx) => {
@@ -2443,7 +2373,7 @@ export default function NusaDashboard({
                           ? verdict.correct
                             ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
                             : 'border-rose-400 bg-rose-50 text-rose-800'
-                          : 'border-slate-100 hover:border-[#E11D48] bg-slate-50/70 hover:bg-rose-50/50 text-slate-700'
+                          : 'border-slate-200 enabled:hover:border-[#E11D48] bg-slate-50/70 enabled:hover:bg-rose-50/50 text-slate-700'
 
                       return (
                         <button
@@ -2451,9 +2381,9 @@ export default function NusaDashboard({
                           type="button"
                           onClick={() => void handleSelectOption(activeQuestion, idx)}
                           disabled={Boolean(verdict) || checking}
-                          className={`p-3.5 rounded-2xl border-2 text-left text-xs sm:text-sm font-bold transition flex items-center gap-2.5 ${
+                          className={`p-3.5 rounded-2xl border-2 text-left text-sm font-bold transition-colors flex items-center gap-2.5 ${
                             verdict ? 'cursor-default' : 'cursor-pointer'
-                          } disabled:opacity-70 ${stateClass}`}
+                          } ${stateClass}`}
                         >
                           <span className="w-6 h-6 rounded-full bg-white border border-slate-200 flex items-center justify-center text-xs font-extrabold text-slate-500 shrink-0">
                             {String.fromCharCode(65 + idx)}
@@ -2465,21 +2395,35 @@ export default function NusaDashboard({
                   </div>
 
                   {checking && (
-                    <div className="p-3 rounded-2xl text-xs font-bold mb-3 bg-slate-100 text-slate-600">
-                      Memeriksa jawaban...
+                    <div
+                      className="p-3.5 rounded-2xl text-sm font-bold mb-3 bg-slate-100 text-slate-700"
+                      role="status"
+                    >
+                      Memeriksa jawaban…
+                    </div>
+                  )}
+
+                  {checkError && (
+                    <div
+                      className="p-3.5 rounded-2xl text-sm font-bold mb-3 bg-amber-100 text-amber-950"
+                      role="alert"
+                    >
+                      Jawaban belum bisa diperiksa. Periksa koneksi, lalu pilih jawabanmu lagi.
                     </div>
                   )}
 
                   {verdict && (
                     <div
-                      className={`p-3.5 rounded-2xl text-xs font-bold mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                      ref={revealOnMount}
+                      role="status"
+                      className={`p-3.5 rounded-2xl text-sm font-bold mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
                         verdict.correct
                           ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-rose-100 text-rose-800'
                       }`}
                     >
                       <span>
-                        {verdict.correct ? '🎉 Tepat sekali! ' : ''}
+                        {verdict.correct && 'Tepat sekali, +15 XP dan +25 poin. '}
                         {verdict.explanation}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
@@ -2491,7 +2435,7 @@ export default function NusaDashboard({
                               setSelectedChoice(null)
                               setVerdict(null)
                             }}
-                            className="px-4 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white cursor-pointer font-bold transition"
+                            className="px-5 min-h-11 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white cursor-pointer font-bold transition-colors"
                           >
                             Soal Berikutnya →
                           </button>
@@ -2499,7 +2443,7 @@ export default function NusaDashboard({
                           <button
                             type="button"
                             onClick={closeProvinceModal}
-                            className="px-4 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white cursor-pointer font-bold transition"
+                            className="px-5 min-h-11 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white cursor-pointer font-bold transition-colors"
                           >
                             Selesai
                           </button>
@@ -2512,16 +2456,20 @@ export default function NusaDashboard({
                     <button
                       type="button"
                       onClick={() => setModalStep('story')}
-                      className="text-xs font-bold text-slate-500 hover:text-[#E11D48] cursor-pointer transition"
+                      className="min-h-11 text-sm font-bold text-slate-600 hover:text-[#BE123C] cursor-pointer transition-colors"
                     >
-                      ← Kembali ke Pengantar Budaya
+                      ← Kembali ke cerita
                     </button>
                   </div>
                 </div>
-              ) : null}
+              ) : (
+                <p className="py-6 text-center text-sm text-slate-600">
+                  Kuis untuk provinsi ini belum tersedia.
+                </p>
+              )}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   )

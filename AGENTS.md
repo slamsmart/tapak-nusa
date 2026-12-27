@@ -12,7 +12,7 @@ a Worker through OpenNext. Styling is Tailwind CSS v4.
 | `pnpm build` | `next build` with the Cloudflare build phase set |
 | `pnpm build:worker` | OpenNext bundle for Cloudflare |
 | `pnpm start` | `opennextjs-cloudflare preview` (local Worker preview) |
-| `pnpm run deploy:worker` | Build (with build-phase env) + deploy the Worker |
+| `pnpm build:worker` then `pnpm run deploy:worker` | Bundle the Worker (runs `next build` with the build phase) then deploy it. `deploy:worker` alone does NOT rebuild — it syncs the existing `.open-next` bundle. |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm cf:typegen` | `wrangler types` → `worker-configuration.d.ts` (keep this file tracked: `src/lib/cloudflare.ts` and `tsconfig.json` depend on it) |
 | `pnpm generate:types` | Regenerate `src/payload-types.ts` |

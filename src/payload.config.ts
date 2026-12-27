@@ -51,6 +51,12 @@ export default buildConfig({
       baseDir: path.resolve(dirname),
     },
   },
+  // workerd (Cloudflare Workers) caps crypto.pbkdf2 at 100,000 iterations.
+  // Payload's 600000 default throws NotSupportedError → InvalidConfiguration
+  // during password hashing, so new users are hashed at the 100k tier.
+  auth: {
+    passwordHashIterations: 100000,
+  },
   collections: [
     Admins,
     Media,
