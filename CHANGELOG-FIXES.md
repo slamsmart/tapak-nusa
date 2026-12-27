@@ -4,6 +4,16 @@ Cari gejala dulu (`grep "<pesan error>" CHANGELOG-FIXES.md`) sebelum memperbaiki
 
 ## Entri
 
+### Fix #03 — Halaman depan statis, error 1102 (2026-12-27)
+
+| Gejala | Akar masalah | Perbaikan | Bukti sebelum → sesudah |
+| --- | --- | --- | --- |
+| `error code: 1102` / "Worker exceeded resource limits", halaman depan 503 atau 500 | Setiap kunjungan mem-boot Payload dan merender di Worker; log: `exceededCpu` di CPU 10–12 ms | `force-static` + `scripts/static-home.mjs` menyalin HTML, manifest, dan gambar CMS ke `.open-next/assets` (dilayani tanpa Worker) | Gagal 8 dari 10 → 0 dari 15 di produksi |
+| D1 boros: ±6.300 baris terbaca per kunjungan halaman depan | Tiga koleksi dan media dibaca ulang tiap request | Dibaca sekali saat build | ±6.300 → 0 baris per kunjungan |
+| Login, kuis, admin masih bisa kena 1102 | Tetap berjalan di Worker | Belum diperbaiki; perlu batas CPU lebih besar (Workers Paid) | `PENDING` |
+
+Konsekuensi: perubahan konten di admin baru tampil setelah `pnpm build:worker` lalu `pnpm run deploy:worker`.
+
 ### Fix #02 — Data contoh diganti progres asli (2026-12-27)
 
 | Gejala | Akar masalah | Perbaikan | Bukti sebelum → sesudah |

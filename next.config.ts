@@ -44,6 +44,8 @@ const nextConfig: NextConfig = {
   // `opennextjs-cloudflare build` reads `.next/standalone`; without this the
   // Worker bundle step fails with ENOENT on `.next/standalone/.next`.
   output: 'standalone',
+  // `/` is prerendered from remote D1, whose slow spells exceed the 60s default.
+  staticPageGenerationTimeout: 180,
   // The dev server is reached from 127.0.0.1/localhost during local work;
   // Next 16 blocks cross-origin dev resources (HMR, RSC) without this list.
   allowedDevOrigins: ['127.0.0.1', 'localhost'],
