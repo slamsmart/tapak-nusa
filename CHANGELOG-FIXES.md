@@ -4,6 +4,15 @@ Cari gejala dulu (`grep "<pesan error>" CHANGELOG-FIXES.md`) sebelum memperbaiki
 
 ## Entri
 
+### Fix #04 — Gambar besar dan cek sesi terlalu sering (2026-12-27)
+
+| Gejala | Akar masalah | Perbaikan | Bukti sebelum → sesudah |
+| --- | --- | --- | --- |
+| Pengunjung bisa mengunduh satu gambar 20 MB | Gambar asli CMS (sampai 6016 px) dikirim apa adanya | `scripts/static-home.mjs` mengecilkan salinan ke maks. 1280 px dengan `sharp`; asli di R2 tetap | Total 211 MB → 36 MB, terbesar 20 MB → 383 KB |
+| `/api/users/me` dipanggil terus oleh pengguna login | Interval sinkronisasi 30 detik | Interval 5 menit; fokus tab tetap memicu sinkronisasi | 120 → 12 panggilan berkala per jam (hitungan dari interval) |
+
+Catatan: `wae-rebo-di-pagi-hari.jpg` di R2 terpotong tepat di 5 MB; salinan kecilnya tampil utuh, asli sebaiknya diunggah ulang.
+
 ### Fix #03 — Halaman depan statis, error 1102 (2026-12-27)
 
 | Gejala | Akar masalah | Perbaikan | Bukti sebelum → sesudah |

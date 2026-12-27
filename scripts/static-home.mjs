@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import sharp from 'sharp'
 import { getPlatformProxy } from 'wrangler'
 
 // Cloudflare serves files in the assets directory without starting the Worker,
@@ -47,7 +48,14 @@ try {
         const object = await env.MEDIA_BUCKET.get(key)
         fs.writeFileSync(cached, Buffer.from(await object.arrayBuffer()))
       }
-      fs.copyFileSync(cached, path.join(target, name))
+      // The widest slot is the 576px modal, so 1280px covers 2x screens. The R2
+      // original stays untouched; keep it when re-encoding would not be smaller.
+      const original = fs.readFileSync(cached)
+      const small = await sharp(original, { failOn: 'none' })
+        .rotate()
+        .resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true })
+        .toBuffer()
+      fs.writeFileSync(path.join(target, name), small.length < original.length ? small : original)
     }
   }
   await Promise.all(Array.from({ length: 6 }, download))

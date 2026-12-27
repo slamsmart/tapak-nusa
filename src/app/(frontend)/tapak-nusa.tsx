@@ -1352,7 +1352,7 @@ export default function TapakNusa({ content }: { content: SiteContent }) {
       }
     }
 
-    const interval = window.setInterval(() => void syncSession(), 30_000)
+    const interval = window.setInterval(() => void syncSession(), 5 * 60_000)
     const syncWhenVisible = () => {
       if (document.visibilityState === 'visible') void syncSession()
     }
