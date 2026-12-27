@@ -1,9 +1,10 @@
 import { loadSiteContent } from '@/lib/content'
 import TapakNusa from './tapak-nusa'
 
-// Content is admin-editable, so the shell is rendered per request against D1
-// rather than frozen at build time. The queries are three indexed reads.
-export const dynamic = 'force-dynamic'
+// Rendered once at build time and served as a static asset (see
+// scripts/static-home.mjs), so visits never hit the Worker CPU limit. Content
+// edited in the admin appears after the next `build:worker` + `deploy:worker`.
+export const dynamic = 'force-static'
 
 export default async function HomePage() {
   const content = await loadSiteContent()

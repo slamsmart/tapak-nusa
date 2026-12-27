@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0",
     "build": "node scripts/with-build-phase.mjs next build",
-    "build:worker": "node scripts/with-build-phase.mjs opennextjs-cloudflare build",
+    "build:worker": "node scripts/with-build-phase.mjs opennextjs-cloudflare build && node scripts/static-home.mjs",
     "start": "opennextjs-cloudflare preview",
     "format": "oxfmt",
     "generate:importmap": "payload generate:importmap",

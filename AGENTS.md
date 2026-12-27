@@ -12,7 +12,7 @@ a Worker through OpenNext. Styling is Tailwind CSS v4.
 | `pnpm build` | `next build` with the Cloudflare build phase set |
 | `pnpm build:worker` | OpenNext bundle for Cloudflare |
 | `pnpm start` | `opennextjs-cloudflare preview` (local Worker preview) |
-| `pnpm run deploy:worker` | Build (with build-phase env) + deploy the Worker |
+| `pnpm build:worker` then `pnpm run deploy:worker` | Bundle the Worker (runs `next build` with the build phase) then deploy it. `deploy:worker` alone does NOT rebuild — it syncs the existing `.open-next` bundle. |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm cf:typegen` | `wrangler types` → `worker-configuration.d.ts` (keep this file tracked: `src/lib/cloudflare.ts` and `tsconfig.json` depend on it) |
 | `pnpm generate:types` | Regenerate `src/payload-types.ts` |
@@ -50,10 +50,13 @@ directory (Next 16 refuses it and exits with code 1).
 ## Data flow
 
 `src/app/(frontend)/page.tsx` is a server component with
-`export const dynamic = 'force-dynamic'`: every request reads the three content
-collections from D1 through `loadSiteContent()` and passes plain props to the
-client app. Admin edits appear on the next request; there is no ISR cache in
-front of it, so there is nothing to revalidate.
+`export const dynamic = 'force-static'`: the build reads the three content
+collections from remote D1 through `loadSiteContent()` and passes plain props to
+the client app. `scripts/static-home.mjs` (last step of `build:worker`) copies
+the prerendered HTML, the manifest and the media it references into
+`.open-next/assets`, so Cloudflare serves them without starting the Worker.
+Admin edits appear on the live home page only after `pnpm build:worker` and
+`pnpm run deploy:worker`; `pnpm dev` still reads D1 on every request.
 
 - Durable data lives in D1 (`DB` binding → `tapak-nusa-db`, remote), uploads in
   R2 (`MEDIA_BUCKET` → `tapak-nusa-media`). See `wrangler.jsonc`.

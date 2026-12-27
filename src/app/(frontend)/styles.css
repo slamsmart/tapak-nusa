@@ -33,9 +33,26 @@ button {
   cursor: pointer;
 }
 button:focus-visible,
-input:focus-visible {
-  outline: 3px solid rgba(237, 182, 63, 0.65);
-  outline-offset: 3px;
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+.chart-point:focus-visible {
+  outline: 2px solid #0b4938;
+  outline-offset: 2px;
+  /* Light halo keeps the ring visible over photos and red buttons. */
+  box-shadow: 0 0 0 2px #fff;
+}
+button,
+a,
+select {
+  touch-action: manipulation;
+}
+/* iOS zooms the page when a focused field is under 16px. */
+@media (pointer: coarse) {
+  .home-search input,
+  .demo-auth-modal form input:not(.otp-box) {
+    font-size: 16px !important;
+  }
 }
 .figma-custom-code-fragment {
   display: contents;
@@ -101,23 +118,23 @@ input:focus-visible {
   right: 20px;
   bottom: 14px;
   width: min(250px, calc(100vw - 36px));
-  color: #5e6d67;
-  opacity: 0.82;
+  box-sizing: content-box;
+  padding: 8px 12px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #4c5a54;
   pointer-events: none;
 }
 .support-badge > span {
   display: block;
   margin: 0 0 5px 3px;
-  font-size: 7px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 700;
 }
 .support-badge > img {
   width: 100%;
   height: auto;
   display: block;
-  filter: drop-shadow(0 3px 8px rgba(20, 45, 36, 0.11));
 }
 .dark-button,
 .glass-button {
@@ -449,7 +466,7 @@ input:focus-visible {
 .eyebrow {
   text-transform: uppercase;
   letter-spacing: 0.16em;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   color: #897e68;
   margin: 0 0 12px;
@@ -867,7 +884,7 @@ input:focus-visible {
   z-index: 0;
   isolation: isolate;
 }
-.map-canvas .leaflet-container {
+.map-canvas.leaflet-container {
   font: inherit;
   background: #f8fafc;
 }
@@ -966,7 +983,7 @@ input:focus-visible {
   border-radius: 50% 50% 50% 4px;
   transform: rotate(-45deg);
   background: var(--pin);
-  color: white;
+  color: var(--pin-ink, #fff);
   display: grid;
   place-items: center;
   font:
@@ -993,7 +1010,7 @@ input:focus-visible {
   padding: 5px 8px;
   border: 1px solid rgba(63, 91, 80, 0.13);
   border-radius: 7px;
-  font-size: 10px;
+  font-size: 12px;
   color: #26443a;
   box-shadow: 0 3px 10px rgba(48, 87, 71, 0.18);
   transition: opacity 0.16s ease;
@@ -1038,7 +1055,8 @@ input:focus-visible {
 /* Locked provinces stay clickable: the click opens the Premium plans instead
    of the province, so the pin must still look like an interactive control. */
 .pin.locked > span {
-  background: #87978f;
+  background: #64748b;
+  color: #fff;
   box-shadow: 0 3px 8px #274c4226;
 }
 .pin.locked > span > svg {
@@ -1078,7 +1096,7 @@ input:focus-visible {
   background: #e8a52f;
 }
 .lg.locked {
-  background: #87978f;
+  background: #64748b;
 }
 .lg.all {
   background: linear-gradient(135deg, #d58a42 50%, #3b826a 50%);
@@ -1092,7 +1110,7 @@ input:focus-visible {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.88);
   color: #58665f;
-  font-size: 10px;
+  font-size: 11px;
   text-decoration: none;
 }
 .map-attribution:hover {
@@ -1218,6 +1236,39 @@ input:focus-visible {
   padding: 20px;
   /* Scrolling inside a modal must not hand the gesture to the page behind it. */
   overscroll-behavior: contain;
+}
+/* Same backdrop on a native <dialog> (modal.tsx): undo the UA box. */
+dialog.modal-backdrop {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: inherit;
+}
+dialog.modal-backdrop::backdrop {
+  background: transparent;
+}
+dialog.modal-backdrop > * {
+  transition:
+    opacity 0.18s cubic-bezier(0.23, 1, 0.32, 1),
+    scale 0.18s cubic-bezier(0.23, 1, 0.32, 1);
+}
+@starting-style {
+  dialog.modal-backdrop > * {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+html:has(dialog.modal-backdrop[open]) {
+  overflow: hidden;
+}
+/* Keep the scrollbar's space so the dashboard does not jump sideways. */
+html:has(.nusa-dashboard):has(dialog.modal-backdrop[open]) {
+  scrollbar-gutter: stable;
+  /* Paints that reserved strip to match the dimmed page, not white. */
+  background: #73837e !important;
 }
 .province-modal,
 .learn-modal,
@@ -2374,6 +2425,7 @@ input:focus-visible {
 }
 .about-logo {
   padding: 9px 13px;
+  text-align: left;
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.78);
   box-shadow: 0 10px 30px rgba(26, 68, 55, 0.09);
@@ -2401,7 +2453,7 @@ input:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
 }
 .about-hero {
@@ -2422,6 +2474,7 @@ input:focus-visible {
 .about-hero-copy h1 {
   max-width: 720px;
   margin: 16px 0 22px;
+  text-wrap: balance;
   color: #0b4938;
   font-size: clamp(48px, 6.2vw, 86px);
   line-height: 0.94;
@@ -2431,9 +2484,9 @@ input:focus-visible {
   max-width: 610px;
   margin: 0;
   color: #5c6b66;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.75;
-  text-align: justify;
+  text-wrap: pretty;
 }
 .about-actions {
   display: flex;
@@ -2450,7 +2503,7 @@ input:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 9px;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 800;
 }
 .about-primary {
@@ -2506,7 +2559,7 @@ input:focus-visible {
 .about-photo figcaption small {
   margin-top: 5px;
   color: rgba(255, 255, 255, 0.76);
-  font-size: 8px;
+  font-size: 11px;
 }
 .about-platform {
   width: min(1180px, calc(100% - 40px));
@@ -2519,6 +2572,7 @@ input:focus-visible {
 }
 .about-section-heading h2 {
   margin: 10px 0 0;
+  text-wrap: balance;
   color: #0b4938;
   font-size: clamp(32px, 4vw, 52px);
   line-height: 1.02;
@@ -2554,7 +2608,7 @@ input:focus-visible {
   position: absolute;
   top: 18px;
   right: 20px;
-  color: #e2e1da;
+  color: #cfcdc2;
   font-size: 34px;
   font-weight: 800;
 }
@@ -2565,15 +2619,15 @@ input:focus-visible {
 }
 .about-pillars p {
   margin: 0;
-  color: #69756f;
-  font-size: 11px;
+  color: #55635d;
+  font-size: 14px;
   line-height: 1.65;
 }
 .about-principle {
   max-width: 800px;
   margin: 28px auto 0;
-  color: #718079;
-  font-size: 11px;
+  color: #55635d;
+  font-size: 14px;
   line-height: 1.7;
   text-align: center;
 }
@@ -2608,13 +2662,7 @@ input:focus-visible {
 }
 @media (max-width: 520px) {
   .about-back {
-    width: 42px;
-    padding: 0;
-    font-size: 0;
-  }
-  .about-back svg {
-    width: 18px;
-    height: 18px;
+    padding: 0 14px 0 10px;
   }
   .about-actions > button {
     width: 100%;
@@ -2664,6 +2712,7 @@ input:focus-visible {
 .public-discovery__hero h1 {
   max-width: 800px;
   margin: 13px 0 18px;
+  text-wrap: balance;
   color: #0b4938;
   font-size: clamp(44px, 5.9vw, 78px);
   line-height: 0.98;
@@ -2673,20 +2722,20 @@ input:focus-visible {
   max-width: 650px;
   margin: 0;
   color: #65716d;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.7;
-  text-align: justify;
+  text-wrap: pretty;
 }
 .public-discovery__hero .about-primary {
   margin-top: 26px;
 }
 .public-discovery__hero > div > small {
   margin-top: 12px;
-  color: #80908a;
+  color: #55635d;
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 8px;
+  font-size: 13px;
 }
 .public-discovery__hero aside {
   display: grid;
@@ -2694,14 +2743,14 @@ input:focus-visible {
   gap: 8px;
 }
 .public-discovery__hero aside > span {
-  min-height: 128px;
+  min-height: 108px;
   padding: 16px 12px;
   border: 1px solid #e9e4da;
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.82);
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 .public-discovery__hero aside > span:nth-child(1) {
   border-top: 4px solid #df2029;
@@ -2718,10 +2767,9 @@ input:focus-visible {
 }
 .public-discovery__hero aside small {
   margin-top: 5px;
-  color: #7a8681;
-  font-size: 8px;
+  color: #5c6964;
+  font-size: 12px;
   line-height: 1.3;
-  text-transform: uppercase;
 }
 .public-preview,
 .public-province-browser {
@@ -2734,6 +2782,7 @@ input:focus-visible {
 }
 .public-section-heading h2 {
   margin: 10px 0 0;
+  text-wrap: balance;
   color: #123f33;
   font-size: clamp(30px, 4vw, 48px);
   line-height: 1.04;
@@ -2754,7 +2803,7 @@ input:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 800;
 }
 .public-category-row i {
@@ -2791,9 +2840,9 @@ input:focus-visible {
 }
 .public-card-grid article small,
 .public-card-grid article em {
-  color: #8a928e;
+  color: #66716c;
   display: block;
-  font-size: 8px;
+  font-size: 11px;
   font-style: normal;
 }
 .public-card-grid article small {
@@ -2807,8 +2856,8 @@ input:focus-visible {
 }
 .public-card-grid p {
   margin: 0 0 16px;
-  color: #68746f;
-  font-size: 10px;
+  color: #55635d;
+  font-size: 14px;
   line-height: 1.6;
 }
 .public-province-grid {
@@ -2835,17 +2884,17 @@ input:focus-visible {
   border-radius: 8px;
 }
 .public-province-grid small {
-  color: #a0a9a4;
-  font-size: 8px;
+  color: #66716c;
+  font-size: 11px;
 }
 .public-province-grid b {
   color: #264c40;
-  font-size: 10px;
+  font-size: 14px;
 }
 .public-province-grid em {
   grid-column: 3;
-  color: #929c97;
-  font-size: 8px;
+  color: #66716c;
+  font-size: 12px;
   font-style: normal;
 }
 
@@ -2884,15 +2933,13 @@ input:focus-visible {
     padding: 28px 18px;
     border-radius: 22px;
   }
-  .public-discovery__hero aside {
-    grid-template-columns: 1fr;
-  }
   .public-discovery__hero aside > span {
-    min-height: 76px;
+    min-height: 92px;
+    padding: 12px 10px;
   }
   .public-category-row,
   .public-province-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, 1fr);
   }
   .public-card-grid article {
     display: block;
@@ -3008,7 +3055,7 @@ input:focus-visible {
   align-items: center;
   gap: 7px;
   padding: 0 16px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
@@ -3190,12 +3237,12 @@ input:focus-visible {
   z-index: 2;
   left: 22px;
   right: 22px;
-  bottom: 36px;
+  bottom: calc(7svh + 20px);
   padding: 10px 12px;
   border-radius: 11px;
   background: rgba(255, 255, 255, 0.82);
   color: #23433a;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   text-align: center;
   backdrop-filter: blur(10px);
@@ -3229,6 +3276,7 @@ input:focus-visible {
   position: absolute;
   z-index: 12;
   --card-tilt: 0deg;
+  transform: rotate(var(--card-tilt));
   width: 220px;
   padding: 8px;
   border: 1px solid rgba(255, 255, 255, 0.88);
@@ -3262,18 +3310,18 @@ input:focus-visible {
 .home-story-card small {
   /* #a16b41 sat at 4.4:1 on #fffdf7; this passes AA at 5.15:1 */
   color: #96602f;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.09em;
   text-transform: uppercase;
 }
 .home-story-card b {
   margin: 2px 0;
-  font-size: 12px;
+  font-size: 14px;
 }
 .home-story-card em {
   color: #746f65;
-  font-size: 10px;
+  font-size: 11px;
   font-style: normal;
 }
 .home-story-card > i {
@@ -3287,8 +3335,13 @@ input:focus-visible {
   place-items: center;
   font-style: normal;
 }
+/* A drifting card is a moving click target: hold still once it is aimed at. */
+.home-story-card:hover,
+.home-story-card:focus-visible {
+  animation-play-state: paused;
+}
 .story-house {
-  top: 9%;
+  top: max(9%, 98px);
   right: 20%;
   --card-tilt: -4deg;
   animation-delay: -0.8s;
@@ -3340,7 +3393,7 @@ input:focus-visible {
   align-items: center;
   gap: 9px;
   color: #293633;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 .home-kicker > span {
@@ -3362,8 +3415,9 @@ input:focus-visible {
 .home-explore > p:not(.home-kicker) {
   max-width: 400px;
   margin: 0;
+  text-wrap: pretty;
   color: #4e5d58;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.45;
 }
 .home-metrics {
@@ -3390,7 +3444,7 @@ input:focus-visible {
 }
 .home-metrics small {
   color: #525f5b;
-  font-size: 10px;
+  font-size: 12px;
 }
 .home-search {
   height: 43px;
@@ -3403,6 +3457,13 @@ input:focus-visible {
   border-radius: 23px;
   background: #fff;
 }
+.home-search:focus-within {
+  border-color: #0b4938;
+  box-shadow: 0 0 0 1px #0b4938;
+}
+.home-search input:focus-visible {
+  box-shadow: none;
+}
 .home-search > .home-search-icon {
   width: 15px;
   height: 15px;
@@ -3412,9 +3473,10 @@ input:focus-visible {
   min-width: 0;
   border: 0;
   outline: 0;
+  align-self: stretch;
   color: #27332f;
   background: transparent;
-  font-size: 10px;
+  font-size: 14px;
 }
 .home-search button {
   height: 35px;
@@ -3426,7 +3488,7 @@ input:focus-visible {
   align-items: center;
   gap: 6px;
   padding: 0 16px;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 700;
 }
 .home-divider {
@@ -3434,8 +3496,8 @@ input:focus-visible {
   display: flex;
   align-items: center;
   gap: 9px;
-  color: #7e776b;
-  font-size: 7px;
+  color: #6b6559;
+  font-size: 11px;
 }
 .home-divider:before,
 .home-divider:after {
@@ -3467,16 +3529,16 @@ input:focus-visible {
 }
 .home-categories b {
   color: var(--home-red);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.06em;
 }
 .home-categories span {
   overflow: hidden;
   color: #283631;
-  font-size: 7px;
+  max-width: 100%;
+  font-size: 11px;
   font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.15;
 }
 .home-map-cta {
   position: absolute;
@@ -3489,7 +3551,7 @@ input:focus-visible {
   display: grid;
   place-items: center;
   gap: 7px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   text-shadow: 0 2px 7px rgba(17, 36, 31, 0.5);
 }
@@ -3511,11 +3573,8 @@ input:focus-visible {
   right: auto;
   bottom: 7px;
   margin: 0;
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 7px;
-  letter-spacing: 0.08em;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-  text-transform: uppercase;
+  color: #3d4d48;
+  font-size: 11px;
 }
 
 @media (min-width: 901px) and (max-height: 850px) {
@@ -3553,7 +3612,7 @@ input:focus-visible {
   .home-nav > button,
   .home-nav summary {
     padding-inline: 11px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .home-nav > button.home-nav-active {
     padding-inline: 17px;
@@ -3592,7 +3651,7 @@ input:focus-visible {
     z-index: 60;
     left: 16px;
     right: 16px;
-    bottom: 14px;
+    bottom: max(14px, env(safe-area-inset-bottom));
     min-height: 62px;
     order: 3;
   }
@@ -3625,6 +3684,12 @@ input:focus-visible {
     min-height: 0;
     margin: 28px auto 0;
   }
+  .home-person span {
+    bottom: 20px;
+  }
+  .home-copy-accent {
+    display: none;
+  }
   .home-route,
   .home-map-cta,
   .home-story-card {
@@ -3638,7 +3703,7 @@ input:focus-visible {
     margin: 30px auto 0;
     width: min(540px, calc(100% - 48px));
   }
-  .home-landing .support-badge {
+  .support-badge {
     position: static;
     margin: 26px auto 0;
     width: min(190px, 62vw);
@@ -3661,7 +3726,7 @@ input:focus-visible {
     );
   }
   .home-header {
-    top: 10px;
+    top: max(10px, env(safe-area-inset-top));
     left: 12px;
     right: 12px;
     grid-template-columns: 1fr auto;
@@ -3684,18 +3749,27 @@ input:focus-visible {
     display: none;
   }
   .home-nav {
-    justify-content: space-around;
-    overflow: visible;
+    left: 8px;
+    right: 8px;
+    gap: 0;
+    padding: 6px;
+    border-radius: 22px;
   }
   .home-nav > button,
-  .home-nav summary {
-    width: 48px;
-    padding: 0;
-    justify-content: center;
-    font-size: 0;
-  }
   .home-nav > button.home-nav-active {
-    width: 58px;
+    flex: 1;
+    min-width: 0;
+    height: 50px;
+    padding: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    border-radius: 16px;
+    font-size: 11px;
+  }
+  .home-nav > button svg {
+    width: 20px;
+    height: 20px;
   }
   .home-submenu {
     position: fixed;
@@ -3707,9 +3781,6 @@ input:focus-visible {
   .home-copy {
     margin: 88px 16px 0;
     width: auto;
-  }
-  .home-copy-accent {
-    display: none;
   }
   .home-copy h1 {
     font-size: 43px;
@@ -3768,9 +3839,6 @@ input:focus-visible {
   .home-categories button {
     height: 47px;
     border-radius: 11px;
-  }
-  .home-categories span {
-    font-size: 6px;
   }
 }
 
@@ -4220,9 +4288,6 @@ input:focus-visible {
   background: #ebf7f1;
   color: #168166;
 }
-.home-categories span {
-  font-size: 7.5px;
-}
 .auth-backdrop {
   z-index: 180;
   background: rgba(7, 48, 37, 0.72);
@@ -4230,8 +4295,9 @@ input:focus-visible {
 .demo-auth-modal {
   position: relative;
   width: min(460px, 100%);
-  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 30px;
   border: 1px solid #eee3d4;
   border-radius: 24px;
@@ -4250,7 +4316,7 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-right: 45px;
+  padding-right: 54px;
   margin-bottom: 28px;
 }
 .auth-brand .brand {
@@ -4274,7 +4340,7 @@ input:focus-visible {
   border-radius: 20px;
   background: #fff0ed;
   color: #c61b24;
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -4292,10 +4358,10 @@ input:focus-visible {
 }
 .auth-intro {
   margin: 0 0 20px;
-  color: #6a7671;
-  font-size: 11px;
+  color: #55635d;
+  font-size: 14px;
   line-height: 1.55;
-  text-align: justify;
+  text-wrap: pretty;
 }
 .auth-tabs {
   display: grid;
@@ -4307,12 +4373,12 @@ input:focus-visible {
   background: #f0f2ec;
 }
 .auth-tabs button {
-  height: 36px;
+  height: 40px;
   border: 0;
   border-radius: 10px;
   background: transparent;
-  color: #68736f;
-  font-size: 11px;
+  color: #55635d;
+  font-size: 13px;
   font-weight: 700;
 }
 .auth-tabs button.active {
@@ -4328,19 +4394,42 @@ input:focus-visible {
   display: block;
   margin: 0 0 6px;
   color: #40504a;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
-  text-transform: uppercase;
 }
 .demo-auth-modal form input {
   width: 100%;
   height: 44px;
-  border: 1px solid #dfe4dc;
+  border: 1px solid #8b9690;
   border-radius: 12px;
   background: white;
   color: #26352f;
   padding: 0 13px;
-  font-size: 12px;
+  font-size: 14px;
+}
+.password-field {
+  position: relative;
+}
+.demo-auth-modal form .password-field input {
+  padding-right: 48px;
+}
+.password-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #6a7671;
+  cursor: pointer;
+}
+.password-toggle:hover {
+  color: #26352f;
+  background: #f1f4f0;
 }
 .turnstile-shell {
   min-height: 68px;
@@ -4354,35 +4443,42 @@ input:focus-visible {
 .turnstile-shell > p {
   margin: 0;
   color: #a14b43;
-  font-size: 10px;
+  font-size: 12px;
 }
 .auth-error {
   margin: 0;
   padding: 9px 11px;
   border-left: 3px solid #d62931;
   border-radius: 8px;
-  font-size: 11px;
-  color: #8c3833;
+  font-size: 13px;
+  background: #fdeeec;
+  color: #8c2a24;
   line-height: 1.4;
 }
 .auth-submit-button {
   min-height: 45px;
-  border: 1px solid #d8dcd5;
+  border: 0;
   border-radius: 12px;
-  color: #293631;
+  background: #df2029;
+  color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
-  box-shadow: 0 6px 16px rgba(29, 68, 55, 0.07);
+  transition:
+    background-color 0.15s ease,
+    scale 0.15s ease-out;
 }
 .auth-submit-button:hover:not(:disabled) {
-  border-color: #d94a51;
-  background: #fff9f6;
+  background: #b9151d;
+}
+.auth-submit-button:active:not(:disabled) {
+  scale: 0.98;
 }
 .auth-submit-button:disabled {
-  opacity: 0.55;
+  background: #e6e8e3;
+  color: #5c6964;
   cursor: not-allowed;
 }
 .auth-mark {
@@ -4404,7 +4500,8 @@ input:focus-visible {
   padding: 9px 11px;
   border-left: 3px solid #0d5c46;
   border-radius: 8px;
-  font-size: 11px;
+  font-size: 13px;
+  background: #ecf5f0;
   color: #2e5a4c;
   line-height: 1.4;
 }
@@ -4416,7 +4513,7 @@ input:focus-visible {
 .otp-box {
   width: 44px;
   height: 54px;
-  border: 2px solid #d8dcd5;
+  border: 2px solid #8b9690;
   border-radius: 10px;
   background: #fff;
   color: #1c1c1c;
@@ -4424,7 +4521,9 @@ input:focus-visible {
   font-weight: 700;
   text-align: center;
   padding: 0;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 .otp-box:focus {
   outline: none;
@@ -4454,24 +4553,24 @@ input:focus-visible {
   border: 0;
   background: transparent;
   color: #a33b36;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   padding: 0;
-  min-height: 34px;
+  min-height: 44px;
   cursor: pointer;
 }
 .otp-actions button:disabled {
-  color: #8ba196;
+  color: #66716c;
   cursor: not-allowed;
 }
 .cloudflare-note {
   margin: 14px 0 0;
-  color: #6b7873;
+  color: #5c6964;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .auth-account {
   padding: 12px 0 2px;
@@ -4495,7 +4594,7 @@ input:focus-visible {
   max-width: 310px;
   margin: 14px auto 20px;
   color: #6b7873;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
 }
 .auth-account .secondary {
@@ -4538,7 +4637,10 @@ input:focus-visible {
 
 @media (max-width: 640px) {
   .home-categories button {
-    height: 58px;
+    height: auto;
+    min-height: 66px;
+    align-content: start;
+    gap: 4px;
   }
   .home-categories b {
     width: 27px;
@@ -4571,7 +4673,7 @@ input:focus-visible {
   position: fixed;
   z-index: 70;
   right: 20px;
-  bottom: 84px;
+  bottom: 118px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -4596,21 +4698,20 @@ body:has(.app-shell) .pwa-install {
 }
 .pwa-install__box span {
   font-family: var(--font-dm-sans), Arial, sans-serif;
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  text-transform: uppercase;
 }
 .pwa-install__hint {
-  width: 176px;
+  width: 200px;
   margin: 0;
   padding: 8px 10px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.97);
   color: #3d4d48;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.45;
-  text-align: right;
+  text-wrap: pretty;
   box-shadow: 0 10px 26px rgba(21, 62, 48, 0.16);
 }
 
@@ -4670,16 +4771,8 @@ body:has(.app-shell) .pwa-install {
   .home-search input {
     min-height: 44px;
   }
-  .map-attribution {
-    min-height: 44px;
-    display: flex;
-    align-items: center;
-    padding: 0 8px;
-    font-size: 10px;
-    line-height: 1.1;
-  }
   .map-legend {
-    bottom: 62px;
+    bottom: 34px;
   }
   .secondary,
   .primary,
@@ -4693,15 +4786,12 @@ body:has(.app-shell) .pwa-install {
   .pwa-install,
   body:has(.app-shell) .pwa-install {
     right: 12px;
-    bottom: 92px;
+    bottom: calc(78px + max(14px, env(safe-area-inset-bottom)));
   }
   .pwa-install__box {
     width: 52px;
     height: 52px;
     border-radius: 14px;
-  }
-  .pwa-install__hint {
-    width: 158px;
   }
 }
 
@@ -4755,7 +4845,7 @@ body:has(.app-shell) .pwa-install {
   margin-top: 18px;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 9px;
+  gap: 14px 9px;
 }
 .pricing-plan {
   position: relative;
@@ -4777,13 +4867,13 @@ body:has(.app-shell) .pwa-install {
 }
 .pricing-badge {
   position: absolute;
-  top: 12px;
+  top: -11px;
   right: 12px;
   padding: 4px 8px;
   border-radius: 20px;
   background: var(--gold);
   color: #4a3410;
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -4791,7 +4881,7 @@ body:has(.app-shell) .pwa-install {
 .pricing-plan h3 {
   margin: 0;
   color: #0b4938;
-  font-size: 13px;
+  font-size: 15px;
 }
 .pricing-price {
   margin: 0;
@@ -4806,34 +4896,46 @@ body:has(.app-shell) .pwa-install {
 }
 .pricing-price small {
   color: #6a7671;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
 }
 .pricing-note {
   margin: 0;
   color: #4e5d58;
-  font-size: 9px;
+  font-size: 13px;
   line-height: 1.45;
 }
 .pricing-cta {
   margin-top: 8px;
-  height: 38px;
+  height: 44px;
+  border: 1px solid #df2029;
   display: grid;
   place-items: center;
-  border-radius: 19px;
+  border-radius: 22px;
   background: #df2029;
   color: #fff;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 700;
   text-decoration: none;
 }
 .pricing-cta:hover {
-  background: #c61b24;
+  background: #b9151d;
+}
+.pricing-plan:not(.featured) .pricing-cta {
+  background: #fff;
+  color: #b9151d;
+}
+.pricing-plan:not(.featured) .pricing-cta:hover {
+  background: #fff0ed;
+}
+.pricing-cta:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 .pricing-footnote {
   margin: 14px 0 0;
-  color: #6a7671;
-  font-size: 9px;
+  color: #5c6964;
+  font-size: 12px;
   line-height: 1.5;
   text-align: center;
 }
@@ -4863,13 +4965,13 @@ body:has(.app-shell) .pwa-install {
 }
 .qris-view .qris-amount small {
   color: #6a7671;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 .qris-view .qris-status {
   margin: 0;
   color: #6a7671;
-  font-size: 11px;
+  font-size: 14px;
 }
 .qris-view .qris-renew {
   width: 200px;
@@ -4877,20 +4979,21 @@ body:has(.app-shell) .pwa-install {
 .qris-view .qris-back {
   border: 1px solid #d8ddd4;
   border-radius: 10px;
-  padding: 9px 16px;
+  min-height: 44px;
+  padding: 0 16px;
   color: #164e3e;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 800;
   background: rgba(255, 255, 255, 0.85);
 }
 .qris-view .qris-paid b {
-  color: #0f8a4a;
+  color: #0b6b39;
   font-size: 18px;
 }
 .qris-view .qris-paid p {
   margin: 6px 0 0;
   color: #4e5d58;
-  font-size: 11px;
+  font-size: 14px;
 }
 .pricing-footnote.is-error {
   color: #ce2028;
@@ -4964,6 +5067,12 @@ body:has(.nusa-dashboard) .pwa-install {
     transform 0.16s ease,
     background 0.16s ease;
 }
+/* 26px badge, 44px target */
+.avatar-edit::before {
+  content: '';
+  position: absolute;
+  inset: -11px;
+}
 .avatar-edit:hover {
   background: #e11d48;
   transform: scale(1.08);
@@ -5014,15 +5123,6 @@ body:has(.nusa-dashboard) .pwa-install {
   animation: nusa-pulse-ring 2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
   z-index: 0;
 }
-@keyframes nusa-float-slow {
-  0%,
-  100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-4px);
-  }
-}
-.nusa-dashboard .animate-float {
-  animation: nusa-float-slow 3.5s ease-in-out infinite;
+.chart-point {
+  cursor: pointer;
 }
